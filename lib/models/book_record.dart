@@ -1,0 +1,163 @@
+import 'package:flutter/material.dart';
+
+enum ReadingStatus { unread, reading, completed }
+
+class ReadingSession {
+  ReadingSession({
+    required this.id,
+    required this.sequenceNumber,
+    this.startedAt,
+    this.finishedAt,
+  });
+
+  final String id;
+  final int sequenceNumber;
+  DateTime? startedAt;
+  DateTime? finishedAt;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'sequence_number': sequenceNumber,
+    'started_at': startedAt?.toIso8601String(),
+    'finished_at': finishedAt?.toIso8601String(),
+  };
+
+  factory ReadingSession.fromJson(Map<Object?, Object?> json) => ReadingSession(
+    id: json['id']! as String,
+    sequenceNumber: json['sequence_number']! as int,
+    startedAt: _date(json['started_at']),
+    finishedAt: _date(json['finished_at']),
+  );
+}
+
+class BookRecord {
+  BookRecord({
+    required this.id,
+    required this.title,
+    required this.author,
+    required ReadingStatus status,
+    required this.coverColor,
+    required this.coverAccent,
+    required this.registeredAt,
+    DateTime? startedAt,
+    List<DateTime>? completedDates,
+    List<ReadingSession>? sessions,
+    this.publisher,
+    this.isbn,
+  }) : _status = status,
+       currentStartedAt = status == ReadingStatus.reading ? startedAt : null,
+       sessions =
+           sessions ??
+           [
+             for (var i = 0; i < (completedDates?.length ?? 0); i++)
+               ReadingSession(
+                 id: '$id-session-${i + 1}',
+                 sequenceNumber: i + 1,
+                 startedAt: i == (completedDates!.length - 1)
+                     ? startedAt
+                     : null,
+                 finishedAt: completedDates[i],
+               ),
+           ];
+
+  final String id;
+  String title;
+  String author;
+  final Color coverColor;
+  final Color coverAccent;
+  DateTime registeredAt;
+  String? publisher;
+  String? isbn;
+  ReadingStatus _status;
+  DateTime? currentStartedAt;
+  final List<ReadingSession> sessions;
+
+  ReadingStatus get status => _status;
+  DateTime? get startedAt => currentStartedAt ?? sessions.lastOrNull?.startedAt;
+  List<DateTime> get completedDates => [
+    for (final session in sessions)
+      if (session.finishedAt != null) session.finishedAt!,
+  ];
+  int get readCount => completedDates.length;
+  DateTime? get latestCompletion => completedDates.lastOrNull;
+
+  void startReading(DateTime at) {
+    _status = ReadingStatus.reading;
+    currentStartedAt = at;
+  }
+
+  void finishReading(DateTime at) {
+    sessions.add(
+      ReadingSession(
+        id: '$id-session-${sessions.length + 1}-${at.microsecondsSinceEpoch}',
+        sequenceNumber: sessions.length + 1,
+        startedAt: currentStartedAt,
+        finishedAt: at,
+      ),
+    );
+    currentStartedAt = null;
+    _status = ReadingStatus.completed;
+  }
+
+  void refreshStatusFromSessions() {
+    if (currentStartedAt != null) {
+      _status = ReadingStatus.reading;
+    } else if (sessions.any((session) => session.finishedAt != null)) {
+      _status = ReadingStatus.completed;
+    } else {
+      _status = ReadingStatus.unread;
+    }
+  }
+
+  BookRecord asShelfCopy() => BookRecord(
+    id: 'book-${DateTime.now().microsecondsSinceEpoch}',
+    title: title,
+    author: author,
+    status: ReadingStatus.unread,
+    coverColor: coverColor,
+    coverAccent: coverAccent,
+    registeredAt: DateTime.now(),
+    publisher: publisher,
+    isbn: isbn,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'author': author,
+    'status': status.name,
+    'cover_color': coverColor.toARGB32(),
+    'cover_accent': coverAccent.toARGB32(),
+    'registered_at': registeredAt.toIso8601String(),
+    'current_started_at': currentStartedAt?.toIso8601String(),
+    'publisher': publisher,
+    'isbn': isbn,
+    'sessions': sessions.map((session) => session.toJson()).toList(),
+  };
+
+  factory BookRecord.fromJson(Map<Object?, Object?> json) {
+    final rawSessions = json['sessions'] as List<Object?>? ?? const [];
+    return BookRecord(
+      id: json['id']! as String,
+      title: json['title']! as String,
+      author: json['author']! as String,
+      status: ReadingStatus.values.byName(json['status']! as String),
+      coverColor: Color(json['cover_color']! as int),
+      coverAccent: Color(json['cover_accent']! as int),
+      registeredAt: DateTime.parse(json['registered_at']! as String),
+      startedAt: _date(json['current_started_at']),
+      publisher: json['publisher'] as String?,
+      isbn: json['isbn'] as String?,
+      sessions: rawSessions
+          .map(
+            (session) => ReadingSession.fromJson(
+              Map<Object?, Object?>.from(session! as Map),
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
+DateTime? _date(Object? value) =>
+    value is String ? DateTime.parse(value) : null;
