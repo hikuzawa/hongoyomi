@@ -2910,18 +2910,25 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => SimpleDialog(
         title: Text('書き出し先', style: serif(21)),
         children: [
-          for (final destination in ExportDestination.values)
-            RadioListTile<ExportDestination>(
-              value: destination,
-              groupValue: exportDestination,
-              title: Text(destination.label),
-              subtitle: Text(switch (destination) {
-                ExportDestination.googleDrive => '共有画面でGoogle Driveを選択',
-                ExportDestination.files => 'iPhoneの「ファイル」に保存',
-                ExportDestination.chooseEveryTime => '書き出すたびに保存先を選択',
-              }),
-              onChanged: (selected) => Navigator.pop(context, selected),
+          RadioGroup<ExportDestination>(
+            groupValue: exportDestination,
+            onChanged: (selected) => Navigator.pop(context, selected),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final destination in ExportDestination.values)
+                  RadioListTile<ExportDestination>(
+                    value: destination,
+                    title: Text(destination.label),
+                    subtitle: Text(switch (destination) {
+                      ExportDestination.googleDrive => '共有画面でGoogle Driveを選択',
+                      ExportDestination.files => 'iPhoneの「ファイル」に保存',
+                      ExportDestination.chooseEveryTime => '書き出すたびに保存先を選択',
+                    }),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -2934,13 +2941,20 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => SimpleDialog(
         title: Text('週の始まり', style: serif(21)),
         children: [
-          for (final item in WeekStart.values)
-            RadioListTile<WeekStart>(
-              value: item,
-              groupValue: weekStart,
-              title: Text(item.label),
-              onChanged: (selected) => Navigator.pop(context, selected),
+          RadioGroup<WeekStart>(
+            groupValue: weekStart,
+            onChanged: (selected) => Navigator.pop(context, selected),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final item in WeekStart.values)
+                  RadioListTile<WeekStart>(
+                    value: item,
+                    title: Text(item.label),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -2953,18 +2967,25 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => SimpleDialog(
         title: Text('タイムゾーン', style: serif(21)),
         children: [
-          for (final item in AppTimeZone.values)
-            RadioListTile<AppTimeZone>(
-              value: item,
-              groupValue: appTimeZone,
-              title: Text(item.label),
-              subtitle: Text(
-                item == AppTimeZone.asiaTokyo
-                    ? '日本時間で日付を扱います'
-                    : 'iPhoneのタイムゾーン設定を使います',
-              ),
-              onChanged: (selected) => Navigator.pop(context, selected),
+          RadioGroup<AppTimeZone>(
+            groupValue: appTimeZone,
+            onChanged: (selected) => Navigator.pop(context, selected),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final item in AppTimeZone.values)
+                  RadioListTile<AppTimeZone>(
+                    value: item,
+                    title: Text(item.label),
+                    subtitle: Text(
+                      item == AppTimeZone.asiaTokyo
+                          ? '日本時間で日付を扱います'
+                          : 'iPhoneのタイムゾーン設定を使います',
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
