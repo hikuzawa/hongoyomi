@@ -64,11 +64,34 @@ void main() {
 
     final reading = catalogBook.asShelfCopy(status: ReadingStatus.reading);
     final completed = catalogBook.asShelfCopy(status: ReadingStatus.completed);
+    final wanted = catalogBook.asShelfCopy(status: ReadingStatus.wantToRead);
 
     expect(reading.status, ReadingStatus.reading);
     expect(reading.currentStartedAt, isNotNull);
     expect(completed.status, ReadingStatus.completed);
-    expect(completed.readCount, 1);
+    expect(completed.readCount, 0);
+    expect(wanted.status, ReadingStatus.wantToRead);
     expect(completed.coverImageUrl, catalogBook.coverImageUrl);
+  });
+
+  test('changing status records only actual completion actions', () {
+    final book = BookRecord(
+      id: 'book-status',
+      title: 'ステータステスト',
+      author: '著者',
+      status: ReadingStatus.wantToRead,
+      coverColor: Colors.green,
+      coverAccent: Colors.amber,
+      registeredAt: DateTime(2026, 8, 1),
+    );
+
+    book.changeStatus(ReadingStatus.unread, DateTime(2026, 8, 2));
+    expect(book.readCount, 0);
+    book.changeStatus(ReadingStatus.reading, DateTime(2026, 8, 3));
+    book.changeStatus(ReadingStatus.completed, DateTime(2026, 8, 4));
+
+    expect(book.readCount, 1);
+    expect(book.sessions.single.startedAt, DateTime(2026, 8, 3));
+    expect(book.sessions.single.finishedAt, DateTime(2026, 8, 4));
   });
 }

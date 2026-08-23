@@ -108,11 +108,13 @@ class ReadingLogApp extends StatelessWidget {
 
 extension ReadingStatusX on ReadingStatus {
   String get label => switch (this) {
+    ReadingStatus.wantToRead => '読みたい',
     ReadingStatus.unread => '積読',
     ReadingStatus.reading => '読書中',
     ReadingStatus.completed => '読了',
   };
   Color get color => switch (this) {
+    ReadingStatus.wantToRead => const Color(0xFF657988),
     ReadingStatus.unread => C.moss,
     ReadingStatus.reading => C.clay,
     ReadingStatus.completed => C.forest,
@@ -335,6 +337,30 @@ class _AppShellState extends State<AppShell> {
       (value) => value.name == preferences['time_zone'],
       orElse: () => AppTimeZone.asiaTokyo,
     );
+    _backfillMissingCovers();
+  }
+
+  Future<void> _backfillMissingCovers() async {
+    final preferences = repository.loadPreferences();
+    if (preferences['cover_backfill_v1'] == true) return;
+    var changed = false;
+    for (final book in books) {
+      final isbn = normalizeIsbn(book.isbn);
+      if (isbn == null || book.coverImageUrl?.isNotEmpty == true) continue;
+      final matches = await catalog.search(isbn);
+      final match = matches.cast<BookRecord?>().firstWhere(
+        (item) =>
+            normalizeIsbn(item?.isbn) == isbn &&
+            item?.coverImageUrl?.isNotEmpty == true,
+        orElse: () => null,
+      );
+      if (match == null) continue;
+      book.coverImageUrl = match.coverImageUrl;
+      await repository.saveBook(book);
+      changed = true;
+    }
+    await repository.savePreference('cover_backfill_v1', true);
+    if (changed && mounted) setState(() {});
   }
 
   void openBook(BookRecord book) => showModalBottomSheet<void>(
@@ -363,6 +389,26 @@ class _AppShellState extends State<AppShell> {
     builder: (_) => AddBookSheet(
       catalog: catalog,
       onAdd: (book) {
+        final isbn = normalizeIsbn(book.isbn);
+        final duplicate = isbn == null
+            ? null
+            : books.cast<BookRecord?>().firstWhere(
+                (item) => normalizeIsbn(item?.isbn) == isbn,
+                orElse: () => null,
+              );
+        if (duplicate != null) {
+          if ((duplicate.coverImageUrl == null ||
+                  duplicate.coverImageUrl!.isEmpty) &&
+              book.coverImageUrl?.isNotEmpty == true) {
+            duplicate.coverImageUrl = book.coverImageUrl;
+            repository.saveBook(duplicate);
+          }
+          Navigator.pop(context);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('「${duplicate.title}」はすでに本棚にあります')),
+          );
+          return;
+        }
         repository.saveBook(book);
         setState(() => books.insert(0, book));
         Navigator.pop(context);
@@ -686,6 +732,9 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final unread = books.where((b) => b.status == ReadingStatus.unread).length;
+    final wantToRead = books
+        .where((b) => b.status == ReadingStatus.wantToRead)
+        .length;
     final reading = books
         .where((b) => b.status == ReadingStatus.reading)
         .length;
@@ -742,21 +791,44 @@ class DashboardScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.end,
-                            spacing: 5,
-                            runSpacing: 4,
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                '今月は',
-                                style: serif(29, weight: FontWeight.w500),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '今月は',
+                                      style: serif(29, weight: FontWeight.w500),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      '${thisMonthReads.length}',
+                                      style: serif(
+                                        50,
+                                        color: C.clay,
+                                        height: 1,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: Text(
+                                        '回',
+                                        style: serif(
+                                          29,
+                                          weight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                               Text(
-                                '${thisMonthReads.length}',
-                                style: serif(50, color: C.clay, height: 1),
-                              ),
-                              Text(
-                                '回、本を読み終えました。',
+                                '本を読み終えました。',
                                 style: serif(29, weight: FontWeight.w500),
                               ),
                             ],
@@ -777,6 +849,7 @@ class DashboardScreen extends StatelessWidget {
                           ReadingLedger(
                             values: [
                               ('本棚', '${books.length}', ''),
+                              ('読みたい', '$wantToRead', ''),
                               ('積読', '$unread', ''),
                               ('読書中', '$reading', ''),
                               ('読了した本', '$completed', '全$readCount回'),
@@ -1895,17 +1968,31 @@ class BookDetailSheet extends StatefulWidget {
 }
 
 class _BookDetailSheetState extends State<BookDetailSheet> {
-  void update() {
-    final b = widget.book;
-    setState(() {
-      if (b.status == ReadingStatus.unread) {
-        b.startReading(DateTime.now());
-      } else if (b.status == ReadingStatus.reading) {
-        b.finishReading(DateTime.now());
-      } else {
-        b.startReading(DateTime.now());
-      }
-    });
+  Future<void> chooseStatus() async {
+    final selected = await showDialog<ReadingStatus>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text('ステータスを変更', style: serif(21)),
+        children: [
+          RadioGroup<ReadingStatus>(
+            groupValue: widget.book.status,
+            onChanged: (value) => Navigator.pop(dialogContext, value),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final status in ReadingStatus.values)
+                  RadioListTile<ReadingStatus>(
+                    value: status,
+                    title: Text(status.label),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || selected == widget.book.status || !mounted) return;
+    setState(() => widget.book.changeStatus(selected, DateTime.now()));
     widget.onChanged();
   }
 
@@ -1948,11 +2035,6 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final b = widget.book;
-    final action = b.status == ReadingStatus.unread
-        ? '読み始める'
-        : b.status == ReadingStatus.reading
-        ? '読み終えた'
-        : 'もう一度読む';
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: .9,
@@ -2000,15 +2082,19 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
                   ],
                 ),
                 const SizedBox(height: 28),
-                FilledButton(
-                  onPressed: update,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                Material(
+                  color: C.surface,
+                  shape: RoundedRectangleBorder(
+                    side: const BorderSide(color: C.line),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text(action),
+                  child: ListTile(
+                    onTap: chooseStatus,
+                    leading: Icon(Icons.swap_horiz, color: b.status.color),
+                    title: const Text('ステータスを変更'),
+                    subtitle: Text('現在：${b.status.label}'),
+                    trailing: const Icon(Icons.chevron_right),
+                  ),
                 ),
                 const SizedBox(height: 30),
                 Text('記録', style: serif(18)),
@@ -2798,9 +2884,10 @@ class _AddBookConfirmationDialogState extends State<AddBookConfirmationDialog> {
           ),
           const SizedBox(height: 10),
           Text(switch (status) {
+            ReadingStatus.wantToRead => 'まだ手元にない、これから読みたい本として追加します。',
             ReadingStatus.unread => '登録日を今日として、積読に追加します。',
             ReadingStatus.reading => '登録日と開始日を今日として追加します。',
-            ReadingStatus.completed => '登録日と読了日を今日として追加します。',
+            ReadingStatus.completed => 'すでに読了した本として追加します。今月の完読回数には含めません。',
           }, style: const TextStyle(color: C.muted, fontSize: 11)),
         ],
       ),

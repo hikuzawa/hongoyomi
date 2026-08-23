@@ -6,6 +6,8 @@ workflows:
     integrations:
       app_store_connect: garage-note-asc
     environment:
+      groups:
+        - hongoyomi
       ios_signing:
         provisioning_profiles:
           - hongoyomi-appstore-profile
@@ -35,6 +37,7 @@ workflows:
           flutter build ipa --release \
             --build-name=0.4.0 \
             --build-number=$PROJECT_BUILD_NUMBER \
+            --dart-define=GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY \
             --export-options-plist=/Users/builder/export_options.plist
     artifacts:
       - build/ios/ipa/*.ipa

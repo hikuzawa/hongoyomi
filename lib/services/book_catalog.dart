@@ -10,9 +10,14 @@ abstract interface class BookCatalog {
 }
 
 class HttpBookCatalog implements BookCatalog {
-  HttpBookCatalog({http.Client? client}) : _client = client ?? http.Client();
+  HttpBookCatalog({http.Client? client, String? googleBooksApiKey})
+    : _client = client ?? http.Client(),
+      _googleBooksApiKey =
+          googleBooksApiKey ??
+          const String.fromEnvironment('GOOGLE_BOOKS_API_KEY');
 
   final http.Client _client;
+  final String _googleBooksApiKey;
 
   @override
   Future<List<BookRecord>> search(String query) async {
@@ -22,9 +27,26 @@ class HttpBookCatalog implements BookCatalog {
       final openBd = await _searchOpenBd(normalizedIsbn);
       if (openBd != null) results.add(openBd);
     }
-    results.addAll(await _searchGoogleBooks(query));
-    final seen = <String>{};
-    return results.where((book) => seen.add(book.isbn ?? book.title)).toList();
+    results.addAll(
+      await _searchGoogleBooks(
+        normalizedIsbn.length == 10 || normalizedIsbn.length == 13
+            ? 'isbn:$normalizedIsbn'
+            : query,
+      ),
+    );
+    final merged = <String, BookRecord>{};
+    for (final book in results) {
+      final key = normalizeIsbn(book.isbn) ?? book.title.trim().toLowerCase();
+      final existing = merged[key];
+      if (existing == null) {
+        merged[key] = book;
+      } else if ((existing.coverImageUrl == null ||
+              existing.coverImageUrl!.isEmpty) &&
+          book.coverImageUrl?.isNotEmpty == true) {
+        existing.coverImageUrl = book.coverImageUrl;
+      }
+    }
+    return merged.values.toList();
   }
 
   Future<BookRecord?> _searchOpenBd(String isbn) async {
@@ -59,7 +81,13 @@ class HttpBookCatalog implements BookCatalog {
           'q': query,
           'maxResults': '20',
           'printType': 'books',
+          'country': 'JP',
         }),
+        headers: {
+          'X-Ios-Bundle-Identifier': 'com.hikuzawa.hongoyomi',
+          if (_googleBooksApiKey.isNotEmpty)
+            'x-goog-api-key': _googleBooksApiKey,
+        },
       );
       if (response.statusCode != 200) return [];
       final body = jsonDecode(response.body) as Map<String, dynamic>;
@@ -95,12 +123,7 @@ class HttpBookCatalog implements BookCatalog {
       author: authors,
       publisher: info['publisher'] as String?,
       isbn: isbn,
-      coverImageUrl: _httpsUrl(
-        (info['imageLinks'] as Map<String, dynamic>?)?['thumbnail']
-                as String? ??
-            (info['imageLinks'] as Map<String, dynamic>?)?['smallThumbnail']
-                as String?,
-      ),
+      coverImageUrl: _bestGoogleCover(info['imageLinks']),
     );
   }
 
@@ -137,6 +160,21 @@ class HttpBookCatalog implements BookCatalog {
   String? _httpsUrl(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     return value.trim().replaceFirst(RegExp(r'^http:'), 'https:');
+  }
+
+  String? _bestGoogleCover(Object? rawLinks) {
+    if (rawLinks is! Map<String, dynamic>) return null;
+    for (final size in const [
+      'large',
+      'medium',
+      'small',
+      'thumbnail',
+      'smallThumbnail',
+    ]) {
+      final value = _httpsUrl(rawLinks[size] as String?);
+      if (value != null) return value;
+    }
+    return null;
   }
 }
 

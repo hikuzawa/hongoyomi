@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 
-enum ReadingStatus { unread, reading, completed }
+enum ReadingStatus { wantToRead, unread, reading, completed }
+
+String? normalizeIsbn(String? value) {
+  if (value == null) return null;
+  final normalized = value.replaceAll(RegExp(r'[^0-9Xx]'), '').toUpperCase();
+  return normalized.length == 10 || normalized.length == 13 ? normalized : null;
+}
 
 class ReadingSession {
   ReadingSession({
@@ -101,12 +107,29 @@ class BookRecord {
     _status = ReadingStatus.completed;
   }
 
+  void changeStatus(ReadingStatus status, DateTime at) {
+    if (status == _status) return;
+    switch (status) {
+      case ReadingStatus.wantToRead:
+      case ReadingStatus.unread:
+        currentStartedAt = null;
+        _status = status;
+        return;
+      case ReadingStatus.reading:
+        startReading(at);
+        return;
+      case ReadingStatus.completed:
+        finishReading(at);
+        return;
+    }
+  }
+
   void refreshStatusFromSessions() {
     if (currentStartedAt != null) {
       _status = ReadingStatus.reading;
     } else if (sessions.any((session) => session.finishedAt != null)) {
       _status = ReadingStatus.completed;
-    } else {
+    } else if (_status == ReadingStatus.reading) {
       _status = ReadingStatus.unread;
     }
   }
@@ -126,7 +149,21 @@ class BookRecord {
       coverImageUrl: coverImageUrl,
     );
     if (status == ReadingStatus.reading) copy.startReading(now);
-    if (status == ReadingStatus.completed) copy.finishReading(now);
+    if (status == ReadingStatus.completed ||
+        status == ReadingStatus.wantToRead) {
+      return BookRecord(
+        id: copy.id,
+        title: copy.title,
+        author: copy.author,
+        status: status,
+        coverColor: copy.coverColor,
+        coverAccent: copy.coverAccent,
+        registeredAt: copy.registeredAt,
+        publisher: copy.publisher,
+        isbn: copy.isbn,
+        coverImageUrl: copy.coverImageUrl,
+      );
+    }
     return copy;
   }
 

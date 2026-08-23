@@ -10,7 +10,9 @@ void main() {
     expect(find.text('本ごよみ'), findsOneWidget);
     expect(find.text('今月は'), findsOneWidget);
     expect(find.text('積読'), findsOneWidget);
+    expect(find.text('読みたい'), findsOneWidget);
     expect(find.text('読了した本'), findsOneWidget);
+    expect(find.text('本を読み終えました。'), findsOneWidget);
   });
 
   testWidgets('bookshelf is reachable from bottom navigation', (tester) async {
@@ -82,12 +84,51 @@ void main() {
     expect(find.text('積読'), findsWidgets);
     expect(find.text('読書中'), findsWidgets);
     expect(find.text('読了'), findsWidgets);
+    expect(find.text('読みたい'), findsWidgets);
 
     await tester.tap(find.widgetWithText(ChoiceChip, '読書中'));
     await tester.tap(find.widgetWithText(FilledButton, '本棚に追加'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('読書中で追加しました'), findsOneWidget);
+  });
+
+  testWidgets('an ISBN already on the shelf is not added twice', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const ReadingLogApp());
+
+    await tester.tap(find.byTooltip('本を追加'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '夜は短し歩けよ乙女');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('本棚に追加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('本棚に追加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '本棚に追加'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('すでに本棚にあります'), findsOneWidget);
+  });
+
+  testWidgets('book status is changed from a status list', (tester) async {
+    await tester.pumpWidget(const ReadingLogApp());
+
+    await tester.tap(find.byIcon(Icons.auto_stories_outlined));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('夜は短し歩けよ乙女').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('夜は短し歩けよ乙女').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ステータスを変更'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('読みたい'), findsOneWidget);
+    expect(find.text('積読'), findsWidgets);
+    expect(find.text('読書中'), findsWidgets);
+    expect(find.text('読了'), findsWidgets);
   });
 
   testWidgets('settings rows open and update their selections', (tester) async {
