@@ -119,6 +119,34 @@ extension ReadingStatusX on ReadingStatus {
   };
 }
 
+enum ExportDestination { googleDrive, files, chooseEveryTime }
+
+extension ExportDestinationX on ExportDestination {
+  String get label => switch (this) {
+    ExportDestination.googleDrive => 'Google Drive',
+    ExportDestination.files => 'ファイル',
+    ExportDestination.chooseEveryTime => '毎回選ぶ',
+  };
+
+  String get instruction => switch (this) {
+    ExportDestination.googleDrive => '次のiPhone共有画面で「Google Drive」を選んで保存してください。',
+    ExportDestination.files => '次のiPhone共有画面で「“ファイル”に保存」を選んでください。',
+    ExportDestination.chooseEveryTime => '次のiPhone共有画面から保存先を選んでください。',
+  };
+}
+
+enum WeekStart { monday, sunday }
+
+extension WeekStartX on WeekStart {
+  String get label => this == WeekStart.monday ? '月曜日' : '日曜日';
+}
+
+enum AppTimeZone { asiaTokyo, device }
+
+extension AppTimeZoneX on AppTimeZone {
+  String get label => this == AppTimeZone.asiaTokyo ? 'Asia/Tokyo' : '端末の設定';
+}
+
 List<BookRecord> demoBooks() => [
   BookRecord(
     id: '1',
@@ -284,6 +312,9 @@ class _AppShellState extends State<AppShell> {
   late final List<BookRecord> books;
   final exportService = const ExportService();
   int selected = 0;
+  late ExportDestination exportDestination;
+  late WeekStart weekStart;
+  late AppTimeZone appTimeZone;
 
   @override
   void initState() {
@@ -291,6 +322,19 @@ class _AppShellState extends State<AppShell> {
     repository = widget.repository ?? MemoryReadingRepository(demoBooks());
     catalog = widget.catalog ?? MemoryBookCatalog(demoSearchCatalog());
     books = repository.loadBooks();
+    final preferences = repository.loadPreferences();
+    exportDestination = ExportDestination.values.firstWhere(
+      (value) => value.name == preferences['export_destination'],
+      orElse: () => ExportDestination.chooseEveryTime,
+    );
+    weekStart = WeekStart.values.firstWhere(
+      (value) => value.name == preferences['week_start'],
+      orElse: () => WeekStart.monday,
+    );
+    appTimeZone = AppTimeZone.values.firstWhere(
+      (value) => value.name == preferences['time_zone'],
+      orElse: () => AppTimeZone.asiaTokyo,
+    );
   }
 
   void openBook(BookRecord book) => showModalBottomSheet<void>(
@@ -319,20 +363,45 @@ class _AppShellState extends State<AppShell> {
     builder: (_) => AddBookSheet(
       catalog: catalog,
       onAdd: (book) {
-        final savedBook = book.asShelfCopy();
-        repository.saveBook(savedBook);
-        setState(() => books.insert(0, savedBook));
+        repository.saveBook(book);
+        setState(() => books.insert(0, book));
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('「${savedBook.title}」を本棚に追加しました')),
+          SnackBar(
+            content: Text('「${book.title}」を${book.status.label}で追加しました'),
+          ),
         );
       },
     ),
   );
 
   Future<void> exportData() async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('${exportDestination.label}へ書き出します', style: serif(21)),
+        content: Text(
+          '${exportDestination.instruction}\n\nCSV 2ファイルとJSON 1ファイルを書き出します。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('共有画面へ'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
     try {
-      final result = await exportService.share(context, books);
+      final result = await exportService.share(
+        context,
+        books,
+        destinationLabel: exportDestination.label,
+      );
       if (!mounted || result.status == ShareResultStatus.dismissed) return;
       ScaffoldMessenger.of(
         context,
@@ -343,6 +412,21 @@ class _AppShellState extends State<AppShell> {
         context,
       ).showSnackBar(const SnackBar(content: Text('書き出しに失敗しました。もう一度お試しください。')));
     }
+  }
+
+  void changeExportDestination(ExportDestination value) {
+    repository.savePreference('export_destination', value.name);
+    setState(() => exportDestination = value);
+  }
+
+  void changeWeekStart(WeekStart value) {
+    repository.savePreference('week_start', value.name);
+    setState(() => weekStart = value);
+  }
+
+  void changeTimeZone(AppTimeZone value) {
+    repository.savePreference('time_zone', value.name);
+    setState(() => appTimeZone = value);
   }
 
   @override
@@ -356,8 +440,17 @@ class _AppShellState extends State<AppShell> {
           onSearch: () => setState(() => selected = 1),
         ),
         BookshelfScreen(books: books, onBookTap: openBook),
-        CalendarScreen(books: books, onBookTap: openBook),
-        SettingsScreen(books: books, onExport: exportData),
+        CalendarScreen(books: books, onBookTap: openBook, weekStart: weekStart),
+        SettingsScreen(
+          books: books,
+          onExport: exportData,
+          exportDestination: exportDestination,
+          onExportDestinationChanged: changeExportDestination,
+          weekStart: weekStart,
+          onWeekStartChanged: changeWeekStart,
+          appTimeZone: appTimeZone,
+          onTimeZoneChanged: changeTimeZone,
+        ),
       ];
       if (desktop) {
         return Scaffold(
@@ -756,24 +849,6 @@ class PageHeader extends StatelessWidget {
               tooltip: '検索',
               icon: const Icon(Icons.search, size: 22),
             ),
-            const SizedBox(width: 4),
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: C.forest,
-                shape: BoxShape.circle,
-              ),
-              child: const Text(
-                'Y',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -994,10 +1069,16 @@ class MonthlyBars extends StatelessWidget {
 }
 
 class ReadingCalendar extends StatelessWidget {
-  const ReadingCalendar({super.key, required this.month, required this.reads});
+  const ReadingCalendar({
+    super.key,
+    required this.month,
+    required this.reads,
+    required this.weekStart,
+  });
 
   final DateTime month;
   final List<(BookRecord, DateTime)> reads;
+  final WeekStart weekStart;
 
   @override
   Widget build(BuildContext context) {
@@ -1005,7 +1086,13 @@ class ReadingCalendar extends StatelessWidget {
     for (final read in reads) {
       readCounts.update(read.$2.day, (count) => count + 1, ifAbsent: () => 1);
     }
-    final firstWeekdayOffset = DateTime(month.year, month.month, 1).weekday - 1;
+    final firstWeekday = DateTime(month.year, month.month, 1).weekday;
+    final firstWeekdayOffset = weekStart == WeekStart.monday
+        ? firstWeekday - 1
+        : firstWeekday % 7;
+    final weekdayLabels = weekStart == WeekStart.monday
+        ? const ['月', '火', '水', '木', '金', '土', '日']
+        : const ['日', '月', '火', '水', '木', '金', '土'];
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final today = DateTime.now();
     return Panel(
@@ -1031,7 +1118,7 @@ class ReadingCalendar extends StatelessWidget {
           const SizedBox(height: 20),
           Row(
             children: [
-              for (final d in ['月', '火', '水', '木', '金', '土', '日'])
+              for (final d in weekdayLabels)
                 Expanded(
                   child: Center(
                     child: Text(
@@ -1112,10 +1199,12 @@ class CalendarScreen extends StatefulWidget {
     super.key,
     required this.books,
     required this.onBookTap,
+    required this.weekStart,
   });
 
   final List<BookRecord> books;
   final ValueChanged<BookRecord> onBookTap;
+  final WeekStart weekStart;
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
@@ -1224,6 +1313,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                               child: ReadingCalendar(
                                 month: selectedMonth,
                                 reads: reads,
+                                weekStart: widget.weekStart,
                               ),
                             ),
                             const SizedBox(width: 28),
@@ -1233,7 +1323,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       }
                       return Column(
                         children: [
-                          ReadingCalendar(month: selectedMonth, reads: reads),
+                          ReadingCalendar(
+                            month: selectedMonth,
+                            reads: reads,
+                            weekStart: widget.weekStart,
+                          ),
                           const SizedBox(height: 24),
                           history,
                         ],
@@ -1650,6 +1744,50 @@ class BookCover extends StatelessWidget {
   final BookRecord book;
   final double width;
   final double height;
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = book.coverImageUrl;
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      return Container(
+        width: width,
+        height: height,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: C.surface,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: C.ink.withValues(alpha: .12)),
+          boxShadow: [
+            BoxShadow(
+              color: C.ink.withValues(alpha: .12),
+              blurRadius: 8,
+              offset: const Offset(2, 5),
+            ),
+          ],
+        ),
+        child: Image.network(
+          imageUrl,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) =>
+              _FallbackBookCover(book: book, width: width, height: height),
+        ),
+      );
+    }
+    return _FallbackBookCover(book: book, width: width, height: height);
+  }
+}
+
+class _FallbackBookCover extends StatelessWidget {
+  const _FallbackBookCover({
+    required this.book,
+    required this.width,
+    required this.height,
+  });
+
+  final BookRecord book;
+  final double width;
+  final double height;
+
   @override
   Widget build(BuildContext context) {
     final dark =
@@ -2228,7 +2366,16 @@ class _AddBookSheetState extends State<AddBookSheet> {
       context: context,
       builder: (_) => const ManualBookDialog(),
     );
-    if (book != null && mounted) widget.onAdd(book);
+    if (book != null && mounted) await confirmAdd(book);
+  }
+
+  Future<void> confirmAdd(BookRecord book) async {
+    final status = await showDialog<ReadingStatus>(
+      context: context,
+      builder: (_) => AddBookConfirmationDialog(book: book),
+    );
+    if (status == null || !mounted) return;
+    widget.onAdd(book.asShelfCopy(status: status));
   }
 
   Future<void> scanIsbn() async {
@@ -2415,7 +2562,7 @@ class _AddBookSheetState extends State<AddBookSheet> {
                   )
                 else
                   for (final book in searchResults) ...[
-                    SearchResult(book: book, onAdd: widget.onAdd),
+                    SearchResult(book: book, onAdd: confirmAdd),
                     const SizedBox(height: 10),
                   ],
               ],
@@ -2583,7 +2730,90 @@ class _ManualBookDialogState extends State<ManualBookDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('キャンセル'),
       ),
-      FilledButton(onPressed: submit, child: const Text('本棚に追加')),
+      FilledButton(onPressed: submit, child: const Text('次へ')),
+    ],
+  );
+}
+
+class AddBookConfirmationDialog extends StatefulWidget {
+  const AddBookConfirmationDialog({super.key, required this.book});
+
+  final BookRecord book;
+
+  @override
+  State<AddBookConfirmationDialog> createState() =>
+      _AddBookConfirmationDialogState();
+}
+
+class _AddBookConfirmationDialogState extends State<AddBookConfirmationDialog> {
+  ReadingStatus status = ReadingStatus.unread;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('ステータスを選択', style: serif(21)),
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              BookCover(book: widget.book, width: 48, height: 72),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.book.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      widget.book.author,
+                      style: const TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const Text('追加時の状態', style: TextStyle(color: C.muted, fontSize: 11)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final value in ReadingStatus.values)
+                ChoiceChip(
+                  label: Text(value.label),
+                  selected: status == value,
+                  onSelected: (_) => setState(() => status = value),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(switch (status) {
+            ReadingStatus.unread => '登録日を今日として、積読に追加します。',
+            ReadingStatus.reading => '登録日と開始日を今日として追加します。',
+            ReadingStatus.completed => '登録日と読了日を今日として追加します。',
+          }, style: const TextStyle(color: C.muted, fontSize: 11)),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('キャンセル'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, status),
+        child: const Text('本棚に追加'),
+      ),
     ],
   );
 }
@@ -2591,7 +2821,7 @@ class _ManualBookDialogState extends State<ManualBookDialog> {
 class SearchResult extends StatelessWidget {
   const SearchResult({super.key, required this.book, required this.onAdd});
   final BookRecord book;
-  final ValueChanged<BookRecord> onAdd;
+  final Future<void> Function(BookRecord) onAdd;
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -2657,10 +2887,100 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.books,
     required this.onExport,
+    required this.exportDestination,
+    required this.onExportDestinationChanged,
+    required this.weekStart,
+    required this.onWeekStartChanged,
+    required this.appTimeZone,
+    required this.onTimeZoneChanged,
   });
 
   final List<BookRecord> books;
   final Future<void> Function() onExport;
+  final ExportDestination exportDestination;
+  final ValueChanged<ExportDestination> onExportDestinationChanged;
+  final WeekStart weekStart;
+  final ValueChanged<WeekStart> onWeekStartChanged;
+  final AppTimeZone appTimeZone;
+  final ValueChanged<AppTimeZone> onTimeZoneChanged;
+
+  Future<void> chooseExportDestination(BuildContext context) async {
+    final value = await showDialog<ExportDestination>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: Text('書き出し先', style: serif(21)),
+        children: [
+          for (final destination in ExportDestination.values)
+            RadioListTile<ExportDestination>(
+              value: destination,
+              groupValue: exportDestination,
+              title: Text(destination.label),
+              subtitle: Text(switch (destination) {
+                ExportDestination.googleDrive => '共有画面でGoogle Driveを選択',
+                ExportDestination.files => 'iPhoneの「ファイル」に保存',
+                ExportDestination.chooseEveryTime => '書き出すたびに保存先を選択',
+              }),
+              onChanged: (selected) => Navigator.pop(context, selected),
+            ),
+        ],
+      ),
+    );
+    if (value != null) onExportDestinationChanged(value);
+  }
+
+  Future<void> chooseWeekStart(BuildContext context) async {
+    final value = await showDialog<WeekStart>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: Text('週の始まり', style: serif(21)),
+        children: [
+          for (final item in WeekStart.values)
+            RadioListTile<WeekStart>(
+              value: item,
+              groupValue: weekStart,
+              title: Text(item.label),
+              onChanged: (selected) => Navigator.pop(context, selected),
+            ),
+        ],
+      ),
+    );
+    if (value != null) onWeekStartChanged(value);
+  }
+
+  Future<void> chooseTimeZone(BuildContext context) async {
+    final value = await showDialog<AppTimeZone>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: Text('タイムゾーン', style: serif(21)),
+        children: [
+          for (final item in AppTimeZone.values)
+            RadioListTile<AppTimeZone>(
+              value: item,
+              groupValue: appTimeZone,
+              title: Text(item.label),
+              subtitle: Text(
+                item == AppTimeZone.asiaTokyo
+                    ? '日本時間で日付を扱います'
+                    : 'iPhoneのタイムゾーン設定を使います',
+              ),
+              onChanged: (selected) => Navigator.pop(context, selected),
+            ),
+        ],
+      ),
+    );
+    if (value != null) onTimeZoneChanged(value);
+  }
+
+  void showAbout(BuildContext context) => showAboutDialog(
+    context: context,
+    applicationName: '本ごよみ',
+    applicationVersion: '0.4.0',
+    applicationLegalese: '読書記録はこの端末内に保存されます。',
+    children: const [
+      SizedBox(height: 8),
+      Text('登録日・開始日・読了日と、再読の記録を管理する読書アプリです。'),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -2730,42 +3050,35 @@ class SettingsScreen extends StatelessWidget {
                 SettingsGroup(
                   title: 'データ',
                   onTap: (index) {
-                    if (index == 0) onExport();
-                    if (index == 1) {
-                      showDialog<void>(
-                        context: context,
-                        builder: (_) => AlertDialog(
-                          title: Text('書き出し先', style: serif(21)),
-                          content: const Text(
-                            '「データを書き出す」を押したあと、iPhoneの共有画面から「“ファイル”に保存」またはGoogle Driveを選べます。保存先は書き出すたびに変更できます。',
-                          ),
-                          actions: [
-                            FilledButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('閉じる'),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
+                    if (index == 0) chooseExportDestination(context);
+                    if (index == 1) onExport();
                   },
-                  items: const [
-                    (Icons.file_download_outlined, 'データを書き出す', 'CSV・JSON'),
-                    (Icons.folder_outlined, '書き出し先', '書き出すたびに選択'),
-                  ],
-                ),
-                const SizedBox(height: 30),
-                const SettingsGroup(
-                  title: '表示',
                   items: [
-                    (Icons.calendar_today_outlined, '週の始まり', '月曜日'),
-                    (Icons.public_outlined, 'タイムゾーン', 'Asia/Tokyo'),
+                    (Icons.folder_outlined, '書き出し先', exportDestination.label),
+                    (
+                      Icons.file_download_outlined,
+                      'データを書き出す',
+                      '${exportDestination.label}へ・CSV／JSON',
+                    ),
                   ],
                 ),
                 const SizedBox(height: 30),
-                const SettingsGroup(
+                SettingsGroup(
+                  title: '表示',
+                  onTap: (index) {
+                    if (index == 0) chooseWeekStart(context);
+                    if (index == 1) chooseTimeZone(context);
+                  },
+                  items: [
+                    (Icons.calendar_today_outlined, '週の始まり', weekStart.label),
+                    (Icons.public_outlined, 'タイムゾーン', appTimeZone.label),
+                  ],
+                ),
+                const SizedBox(height: 30),
+                SettingsGroup(
                   title: 'このアプリについて',
-                  items: [(Icons.info_outline, '本ごよみ', 'MVP 0.4.0')],
+                  onTap: (_) => showAbout(context),
+                  items: const [(Icons.info_outline, '本ごよみ', 'バージョン 0.4.0')],
                 ),
               ],
             ),

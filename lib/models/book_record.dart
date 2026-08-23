@@ -44,6 +44,7 @@ class BookRecord {
     List<ReadingSession>? sessions,
     this.publisher,
     this.isbn,
+    this.coverImageUrl,
   }) : _status = status,
        currentStartedAt = status == ReadingStatus.reading ? startedAt : null,
        sessions =
@@ -68,6 +69,7 @@ class BookRecord {
   DateTime registeredAt;
   String? publisher;
   String? isbn;
+  String? coverImageUrl;
   ReadingStatus _status;
   DateTime? currentStartedAt;
   final List<ReadingSession> sessions;
@@ -109,17 +111,24 @@ class BookRecord {
     }
   }
 
-  BookRecord asShelfCopy() => BookRecord(
-    id: 'book-${DateTime.now().microsecondsSinceEpoch}',
-    title: title,
-    author: author,
-    status: ReadingStatus.unread,
-    coverColor: coverColor,
-    coverAccent: coverAccent,
-    registeredAt: DateTime.now(),
-    publisher: publisher,
-    isbn: isbn,
-  );
+  BookRecord asShelfCopy({ReadingStatus status = ReadingStatus.unread}) {
+    final now = DateTime.now();
+    final copy = BookRecord(
+      id: 'book-${now.microsecondsSinceEpoch}',
+      title: title,
+      author: author,
+      status: ReadingStatus.unread,
+      coverColor: coverColor,
+      coverAccent: coverAccent,
+      registeredAt: now,
+      publisher: publisher,
+      isbn: isbn,
+      coverImageUrl: coverImageUrl,
+    );
+    if (status == ReadingStatus.reading) copy.startReading(now);
+    if (status == ReadingStatus.completed) copy.finishReading(now);
+    return copy;
+  }
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -132,6 +141,7 @@ class BookRecord {
     'current_started_at': currentStartedAt?.toIso8601String(),
     'publisher': publisher,
     'isbn': isbn,
+    'cover_image_url': coverImageUrl,
     'sessions': sessions.map((session) => session.toJson()).toList(),
   };
 
@@ -148,6 +158,7 @@ class BookRecord {
       startedAt: _date(json['current_started_at']),
       publisher: json['publisher'] as String?,
       isbn: json['isbn'] as String?,
+      coverImageUrl: json['cover_image_url'] as String?,
       sessions: rawSessions
           .map(
             (session) => ReadingSession.fromJson(

@@ -59,7 +59,68 @@ void main() {
 
     expect(find.text('データを書き出す'), findsOneWidget);
     expect(find.text('書き出し先'), findsOneWidget);
-    expect(find.text('書き出すたびに選択'), findsOneWidget);
+    expect(find.text('毎回選ぶ'), findsOneWidget);
     expect(find.text('APIアクセス'), findsNothing);
+  });
+
+  testWidgets('book status is selected before adding a search result', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const ReadingLogApp());
+
+    await tester.tap(find.byTooltip('本を追加'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '博士の愛した数式');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('本棚に追加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('本棚に追加'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ステータスを選択'), findsOneWidget);
+    expect(find.text('積読'), findsWidgets);
+    expect(find.text('読書中'), findsWidgets);
+    expect(find.text('読了'), findsWidgets);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '読書中'));
+    await tester.tap(find.widgetWithText(FilledButton, '本棚に追加'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('読書中で追加しました'), findsOneWidget);
+  });
+
+  testWidgets('settings rows open and update their selections', (tester) async {
+    await tester.pumpWidget(const ReadingLogApp());
+    await tester.tap(find.byIcon(Icons.tune_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('書き出し先'));
+    await tester.pumpAndSettle();
+    expect(find.text('Google Drive'), findsOneWidget);
+    await tester.tap(find.text('Google Drive'));
+    await tester.pumpAndSettle();
+    expect(find.text('Google Driveへ・CSV／JSON'), findsOneWidget);
+
+    await tester.tap(find.text('週の始まり'));
+    await tester.pumpAndSettle();
+    expect(find.text('日曜日'), findsOneWidget);
+    await tester.tap(find.text('日曜日'));
+    await tester.pumpAndSettle();
+    expect(find.text('日曜日'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('タイムゾーン'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('タイムゾーン'));
+    await tester.pumpAndSettle();
+    expect(find.text('端末の設定'), findsOneWidget);
+    await tester.tap(find.text('端末の設定'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('本ごよみ').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本ごよみ').last);
+    await tester.pumpAndSettle();
+    expect(find.text('バージョン 0.4.0'), findsOneWidget);
   });
 }

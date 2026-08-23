@@ -8,7 +8,7 @@ void main() {
     final client = MockClient((request) async {
       expect(request.url.host, 'www.googleapis.com');
       return http.Response(
-        '''{"items":[{"id":"abc","volumeInfo":{"title":"夜の本","authors":["山田 太郎"],"publisher":"出版社","industryIdentifiers":[{"type":"ISBN_13","identifier":"9780000000001"}]}}]}''',
+        '''{"items":[{"id":"abc","volumeInfo":{"title":"夜の本","authors":["山田 太郎"],"publisher":"出版社","imageLinks":{"thumbnail":"http://books.google.com/cover.jpg"},"industryIdentifiers":[{"type":"ISBN_13","identifier":"9780000000001"}]}}]}''',
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
       );
@@ -20,13 +20,14 @@ void main() {
     expect(results.single.title, '夜の本');
     expect(results.single.author, '山田 太郎');
     expect(results.single.isbn, '9780000000001');
+    expect(results.single.coverImageUrl, 'https://books.google.com/cover.jpg');
   });
 
   test('ISBN search prefers and deduplicates openBD metadata', () async {
     final client = MockClient((request) async {
       if (request.url.host == 'api.openbd.jp') {
         return http.Response(
-          '''[{"summary":{"title":"ISBNの本","author":"著者","publisher":"出版社","isbn":"9780000000002"}}]''',
+          '''[{"summary":{"title":"ISBNの本","author":"著者","publisher":"出版社","isbn":"9780000000002","cover":"https://example.com/cover.jpg"}}]''',
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
@@ -44,5 +45,6 @@ void main() {
 
     expect(results, hasLength(1));
     expect(results.single.id, 'openbd-9780000000002');
+    expect(results.single.coverImageUrl, 'https://example.com/cover.jpg');
   });
 }

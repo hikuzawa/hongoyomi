@@ -9,14 +9,20 @@ import '../models/book_record.dart';
 class ExportService {
   const ExportService();
 
-  Future<ShareResult> share(BuildContext context, List<BookRecord> books) {
+  Future<ShareResult> share(
+    BuildContext context,
+    List<BookRecord> books, {
+    String? destinationLabel,
+  }) {
     final bundle = buildBundle(books);
     final box = context.findRenderObject() as RenderBox?;
     return SharePlus.instance.share(
       ShareParams(
         title: '本ごよみの読書データ',
         subject: '本ごよみの読書データ',
-        text: '本ごよみから書き出したCSV・JSONです。',
+        text: destinationLabel == null
+            ? '本ごよみから書き出したCSV・JSONです。'
+            : '本ごよみから$destinationLabelへ書き出すCSV・JSONです。',
         files: [
           _file('hongoyomi-books.csv', bundle.booksCsv, 'text/csv'),
           _file(
@@ -65,6 +71,7 @@ class ExportService {
         'author',
         'isbn',
         'publisher',
+        'cover_image_url',
         'status',
         'registered_at',
       ],
@@ -75,6 +82,7 @@ class ExportService {
           book.author,
           book.isbn,
           book.publisher,
+          book.coverImageUrl,
           book.status.name,
           book.registeredAt.toIso8601String(),
         ],

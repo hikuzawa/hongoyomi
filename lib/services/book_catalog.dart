@@ -45,6 +45,7 @@ class HttpBookCatalog implements BookCatalog {
         author: (summary['author'] as String?)?.trim(),
         publisher: summary['publisher'] as String?,
         isbn: summary['isbn'] as String? ?? isbn,
+        coverImageUrl: summary['cover'] as String?,
       );
     } catch (_) {
       return null;
@@ -94,6 +95,12 @@ class HttpBookCatalog implements BookCatalog {
       author: authors,
       publisher: info['publisher'] as String?,
       isbn: isbn,
+      coverImageUrl: _httpsUrl(
+        (info['imageLinks'] as Map<String, dynamic>?)?['thumbnail']
+                as String? ??
+            (info['imageLinks'] as Map<String, dynamic>?)?['smallThumbnail']
+                as String?,
+      ),
     );
   }
 
@@ -103,6 +110,7 @@ class HttpBookCatalog implements BookCatalog {
     String? author,
     String? publisher,
     String? isbn,
+    String? coverImageUrl,
   }) {
     const colors = [
       Color(0xFF294B40),
@@ -122,7 +130,13 @@ class HttpBookCatalog implements BookCatalog {
       registeredAt: DateTime.now(),
       publisher: publisher,
       isbn: isbn,
+      coverImageUrl: _httpsUrl(coverImageUrl),
     );
+  }
+
+  String? _httpsUrl(String? value) {
+    if (value == null || value.trim().isEmpty) return null;
+    return value.trim().replaceFirst(RegExp(r'^http:'), 'https:');
   }
 }
 
