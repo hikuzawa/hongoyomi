@@ -42,6 +42,17 @@ Google Driveを使うにはGoogle Cloud側のOAuthクライアント設定が必
 - 文字コードはUTF-8とShift_JISのどちらでも読み込めます
 - 取り込んだあと、ISBNのある本の表紙を1冊ずつ探して反映します
 
+## CIとTestFlight配信
+
+GitHub Actionsで動かす。設定手順とシークレットの一覧は`GITHUB_ACTIONS_SETUP.md`にまとめてある。
+
+| ワークフロー | 実行タイミング | 内容 |
+|---|---|---|
+| CI | プルリクエストと`main`へのpush | 整形の確認、`flutter analyze`、`flutter test` |
+| iOS TestFlight | 手動実行のみ | IPAをビルドしてTestFlightへ送る |
+
+macOSランナーは実行時間が10倍で計算されるため、静的解析とテストはUbuntuランナーに寄せ、TestFlight配信は`Actions`タブからの手動実行だけにしている。
+
 ## 開発時の確認
 
 ```shell

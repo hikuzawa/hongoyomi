@@ -1,0 +1,35 @@
+name: CI
+
+# Ubuntuランナーで走らせる。macOSランナーは分数を10倍消費するため、
+# 静的解析とテストはこちらに寄せている。
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 依存関係を取得
+        run: flutter pub get
+
+      - name: 整形を確認
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: 静的解析
+        run: flutter analyze
+
+      - name: テスト
+        run: flutter test

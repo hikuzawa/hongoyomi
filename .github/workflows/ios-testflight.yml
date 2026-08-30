@@ -1,0 +1,158 @@
+name: iOS TestFlight
+
+# macOSランナーは分数を10倍消費するため、自動では走らせない。
+# 配信したいときに手動で実行する。
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'ビルド番号（空ならワークフローの実行番号を使う）'
+        required: false
+        type: string
+      release_notes:
+        description: 'TestFlightのテスターに表示するメモ'
+        required: false
+        type: string
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+env:
+  BUNDLE_ID: com.hikuzawa.hongoyomi
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: バージョンとビルド番号を決める
+        id: version
+        run: |
+          set -euo pipefail
+          # 版数はpubspec.yamlを唯一の出どころにする。
+          BUILD_NAME=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          BUILD_NUMBER='${{ inputs.build_number }}'
+          if [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER='${{ github.run_number }}'; fi
+          echo "build_name=$BUILD_NAME" >>"$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >>"$GITHUB_OUTPUT"
+          echo "$BUILD_NAME ($BUILD_NUMBER) を作ります。" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: 依存関係を取得
+        run: flutter pub get
+
+      - name: 配布証明書をキーチェーンへ取り込む
+        uses: apple-actions/import-codesign-certs@v7
+        with:
+          p12-file-base64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+
+      - name: プロビジョニングプロファイルを取得する
+        uses: apple-actions/download-provisioning-profiles@v6
+        with:
+          bundle-id: ${{ env.BUNDLE_ID }}
+          profile-type: IOS_APP_STORE
+          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
+      - name: プロファイルからチーム名と署名情報を読む
+        id: profile
+        run: |
+          set -euo pipefail
+          # チームIDを秘密情報として持たずに済むよう、取得したプロファイルから読み取る。
+          PROFILE=$(find ~/Library/MobileDevice/Provisioning\ Profiles -name '*.mobileprovision' | head -1)
+          if [ -z "$PROFILE" ]; then
+            echo "プロビジョニングプロファイルが見つかりませんでした。" >&2
+            exit 1
+          fi
+          security cms -D -i "$PROFILE" >/tmp/profile.plist
+          TEAM_ID=$(plutil -extract TeamIdentifier.0 raw -o - /tmp/profile.plist)
+          PROFILE_NAME=$(plutil -extract Name raw -o - /tmp/profile.plist)
+          echo "team_id=$TEAM_ID" >>"$GITHUB_OUTPUT"
+          echo "profile_name=$PROFILE_NAME" >>"$GITHUB_OUTPUT"
+          echo "チーム $TEAM_ID / プロファイル「$PROFILE_NAME」で署名します。" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Flutter側をビルドする（署名はxcodebuildに任せる）
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-name='${{ steps.version.outputs.build_name }}' \
+            --build-number='${{ steps.version.outputs.build_number }}' \
+            --dart-define=GOOGLE_BOOKS_API_KEY='${{ secrets.GOOGLE_BOOKS_API_KEY }}'
+
+      - name: アーカイブする
+        run: |
+          set -euo pipefail
+          # プロジェクトは自動署名のままなので、CIでは手動署名を明示的に上書きする。
+          xcodebuild archive \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -archivePath build/Runner.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM='${{ steps.profile.outputs.team_id }}' \
+            PROVISIONING_PROFILE_SPECIFIER='${{ steps.profile.outputs.profile_name }}' \
+            CODE_SIGN_IDENTITY='Apple Distribution'
+
+      - name: IPAを書き出す
+        run: |
+          set -euo pipefail
+          cat >/tmp/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>${{ steps.profile.outputs.team_id }}</string>
+            <key>uploadSymbols</key><true/>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${{ env.BUNDLE_ID }}</key>
+              <string>${{ steps.profile.outputs.profile_name }}</string>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath build/Runner.xcarchive \
+            -exportPath build/ipa \
+            -exportOptionsPlist /tmp/ExportOptions.plist
+
+      - name: IPAの場所を確かめる
+        id: ipa
+        run: |
+          set -euo pipefail
+          IPA=$(find build/ipa -name '*.ipa' | head -1)
+          if [ -z "$IPA" ]; then
+            echo "IPAが生成されませんでした。" >&2
+            exit 1
+          fi
+          echo "path=$IPA" >>"$GITHUB_OUTPUT"
+
+      - name: TestFlightへ送る
+        uses: apple-actions/upload-testflight-build@v5
+        with:
+          app-path: ${{ steps.ipa.outputs.path }}
+          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
+      - name: 失敗したときのために成果物を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-${{ steps.version.outputs.build_number }}
+          path: |
+            build/ipa/*.ipa
+            build/Runner.xcarchive/Info.plist
+          if-no-files-found: ignore
+          retention-days: 7
