@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:share_plus/share_plus.dart';
@@ -7,39 +9,15 @@ import 'package:share_plus/share_plus.dart';
 import 'data/reading_repository.dart';
 import 'models/book_record.dart';
 import 'services/book_catalog.dart';
+import 'services/booklog_import.dart';
 import 'services/export_service.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final repository = await HiveReadingRepository.open();
   runApp(ReadingLogApp(repository: repository, catalog: HttpBookCatalog()));
 }
-
-abstract final class C {
-  static const paper = Color(0xFFF3F0E8);
-  static const surface = Color(0xFFFBFAF6);
-  static const ink = Color(0xFF24231F);
-  static const muted = Color(0xFF767168);
-  static const line = Color(0xFFD9D4C8);
-  static const forest = Color(0xFF294B40);
-  static const forestSoft = Color(0xFFDCE4DF);
-  static const clay = Color(0xFFB75B3D);
-  static const moss = Color(0xFF7D896D);
-}
-
-TextStyle serif(
-  double size, {
-  Color color = C.ink,
-  FontWeight weight = FontWeight.w600,
-  double height = 1.35,
-}) => TextStyle(
-  fontFamily: 'Noto Serif JP',
-  fontFamilyFallback: const ['Hiragino Mincho ProN', 'Yu Mincho', 'serif'],
-  fontSize: size,
-  color: color,
-  fontWeight: weight,
-  height: height,
-);
 
 class ReadingLogApp extends StatelessWidget {
   const ReadingLogApp({super.key, this.repository, this.catalog});
@@ -51,57 +29,7 @@ class ReadingLogApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: '本ごよみ — 読書記録',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      scaffoldBackgroundColor: C.paper,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: C.forest,
-        surface: C.surface,
-      ).copyWith(primary: C.forest, secondary: C.clay, outline: C.line),
-      fontFamily: 'Noto Sans JP',
-      fontFamilyFallback: const ['Hiragino Sans', 'Yu Gothic', 'Meiryo'],
-      textTheme: const TextTheme(
-        bodyLarge: TextStyle(fontSize: 16, height: 1.65, color: C.ink),
-        bodyMedium: TextStyle(fontSize: 14, height: 1.6, color: C.ink),
-        bodySmall: TextStyle(fontSize: 12, height: 1.5, color: C.muted),
-      ),
-      dividerTheme: const DividerThemeData(
-        color: C.line,
-        thickness: 1,
-        space: 1,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: C.surface,
-        hintStyle: const TextStyle(color: C.muted),
-        prefixIconColor: C.muted,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: C.line),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: C.line),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: C.forest, width: 1.5),
-        ),
-      ),
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: C.ink,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: C.surface,
-        modalBackgroundColor: C.surface,
-      ),
-    ),
+    theme: hongoyomiTheme(),
     home: AppShell(repository: repository, catalog: catalog),
   );
 }
@@ -114,10 +42,18 @@ extension ReadingStatusX on ReadingStatus {
     ReadingStatus.completed => '読了',
   };
   Color get color => switch (this) {
-    ReadingStatus.wantToRead => const Color(0xFF657988),
+    ReadingStatus.wantToRead => C.sky,
     ReadingStatus.unread => C.moss,
-    ReadingStatus.reading => C.clay,
-    ReadingStatus.completed => C.forest,
+    ReadingStatus.reading => C.apricot,
+    ReadingStatus.completed => C.sage,
+  };
+
+  /// 同じ色みを薄く敷いた面。文字色には使わない。
+  Color get soft => switch (this) {
+    ReadingStatus.wantToRead => C.skySoft,
+    ReadingStatus.unread => C.mossSoft,
+    ReadingStatus.reading => C.apricotSoft,
+    ReadingStatus.completed => C.sageSoft,
   };
 }
 
@@ -155,7 +91,7 @@ List<BookRecord> demoBooks() => [
     title: '夜は短し歩けよ乙女',
     author: '森見 登美彦',
     status: ReadingStatus.completed,
-    coverColor: const Color(0xFF203F38),
+    coverColor: const Color(0xFF2F5245),
     coverAccent: const Color(0xFFE4C878),
     registeredAt: DateTime(2026, 5, 20),
     startedAt: DateTime(2026, 8, 3),
@@ -218,7 +154,7 @@ List<BookRecord> demoBooks() => [
     title: '方舟',
     author: '夕木 春央',
     status: ReadingStatus.completed,
-    coverColor: const Color(0xFF282A30),
+    coverColor: const Color(0xFF3D4148),
     coverAccent: const Color(0xFFE8E2D3),
     registeredAt: DateTime(2026, 7, 18),
     startedAt: DateTime(2026, 8, 19),
@@ -268,7 +204,7 @@ List<BookRecord> demoSearchCatalog() => [
     title: '人間失格',
     author: '太宰 治',
     status: ReadingStatus.unread,
-    coverColor: const Color(0xFF45423D),
+    coverColor: const Color(0xFF52504A),
     coverAccent: const Color(0xFFD8C9A0),
     registeredAt: DateTime.now(),
     publisher: '新潮社',
@@ -317,6 +253,7 @@ class _AppShellState extends State<AppShell> {
   late ExportDestination exportDestination;
   late WeekStart weekStart;
   late AppTimeZone appTimeZone;
+  bool fetchingCovers = false;
 
   @override
   void initState() {
@@ -337,30 +274,38 @@ class _AppShellState extends State<AppShell> {
       (value) => value.name == preferences['time_zone'],
       orElse: () => AppTimeZone.asiaTokyo,
     );
-    _backfillMissingCovers();
+    if (repository.loadPreferences()['cover_backfill_v1'] != true) {
+      fetchMissingCovers(
+        books,
+      ).then((_) => repository.savePreference('cover_backfill_v1', true));
+    }
   }
 
-  Future<void> _backfillMissingCovers() async {
-    final preferences = repository.loadPreferences();
-    if (preferences['cover_backfill_v1'] == true) return;
-    var changed = false;
-    for (final book in books) {
-      final isbn = normalizeIsbn(book.isbn);
-      if (isbn == null || book.coverImageUrl?.isNotEmpty == true) continue;
-      final matches = await catalog.search(isbn);
-      final match = matches.cast<BookRecord?>().firstWhere(
-        (item) =>
-            normalizeIsbn(item?.isbn) == isbn &&
-            item?.coverImageUrl?.isNotEmpty == true,
-        orElse: () => null,
-      );
-      if (match == null) continue;
-      book.coverImageUrl = match.coverImageUrl;
-      await repository.saveBook(book);
-      changed = true;
+  /// ISBNはあるが表紙がない本の書影を、1冊ずつ取りに行く。
+  /// 取れたそばから画面に反映するので、冊数が多くても待たせない。
+  Future<void> fetchMissingCovers(List<BookRecord> targets) async {
+    if (fetchingCovers) return;
+    fetchingCovers = true;
+    try {
+      for (final book in targets) {
+        final isbn = normalizeIsbn(book.isbn);
+        if (isbn == null || book.coverImageUrl?.isNotEmpty == true) continue;
+        final matches = await catalog.search(isbn);
+        final match = matches.cast<BookRecord?>().firstWhere(
+          (item) =>
+              normalizeIsbn(item?.isbn) == isbn &&
+              item?.coverImageUrl?.isNotEmpty == true,
+          orElse: () => null,
+        );
+        if (match == null) continue;
+        book.coverImageUrl = match.coverImageUrl;
+        await repository.saveBook(book);
+        if (!mounted) return;
+        setState(() {});
+      }
+    } finally {
+      fetchingCovers = false;
     }
-    await repository.savePreference('cover_backfill_v1', true);
-    if (changed && mounted) setState(() {});
   }
 
   void openBook(BookRecord book) => showModalBottomSheet<void>(
@@ -460,6 +405,59 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  void notify(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// ブクログの本棚エクスポート（CSV）を読み込んで本棚に足す。
+  Future<void> importFromBooklog() async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const BooklogImportIntroDialog(),
+    );
+    if (proceed != true || !mounted) return;
+
+    final PlatformFile? file;
+    try {
+      file = await FilePicker.pickFile(dialogTitle: 'ブクログのCSVを選ぶ');
+    } catch (_) {
+      notify('ファイルを開けませんでした。もう一度お試しください。');
+      return;
+    }
+    if (file == null || !mounted) return;
+
+    final BooklogImportPlan plan;
+    try {
+      const importer = BooklogImporter();
+      plan = importer.plan(importer.decode(await file.readAsBytes()), books);
+    } catch (_) {
+      notify('CSVを読み取れませんでした。ブクログから書き出したファイルか確認してください。');
+      return;
+    }
+    if (!mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => BooklogImportDialog(plan: plan, fileName: file!.name),
+    );
+    if (confirmed != true || !mounted) return;
+
+    for (final book in plan.books) {
+      await repository.saveBook(book);
+    }
+    if (!mounted) return;
+    setState(() {
+      books
+        ..addAll(plan.books)
+        ..sort((a, b) => b.registeredAt.compareTo(a.registeredAt));
+    });
+    notify('${plan.books.length}冊を取り込みました。表紙を順番に探しています。');
+    unawaited(fetchMissingCovers(plan.books));
+  }
+
   void changeExportDestination(ExportDestination value) {
     repository.savePreference('export_destination', value.name);
     setState(() => exportDestination = value);
@@ -490,6 +488,7 @@ class _AppShellState extends State<AppShell> {
         SettingsScreen(
           books: books,
           onExport: exportData,
+          onImport: importFromBooklog,
           exportDestination: exportDestination,
           onExportDestinationChanged: changeExportDestination,
           weekStart: weekStart,
@@ -517,19 +516,29 @@ class _AppShellState extends State<AppShell> {
         body: pages[selected],
         floatingActionButton: selected == 3
             ? null
-            : FloatingActionButton(
-                onPressed: addBook,
-                tooltip: '本を追加',
-                elevation: 1,
-                backgroundColor: C.forest,
-                foregroundColor: Colors.white,
-                shape: const CircleBorder(),
-                child: const Icon(Icons.add),
+            : DecoratedBox(
+                // 影は板の縁ではなく、下にふわりと落とす。
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: softShadow(blur: 22, y: 10, opacity: .22),
+                ),
+                child: FloatingActionButton(
+                  onPressed: addBook,
+                  tooltip: '本を追加',
+                  elevation: 0,
+                  focusElevation: 0,
+                  hoverElevation: 0,
+                  highlightElevation: 0,
+                  backgroundColor: C.sage,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: const Icon(Icons.add, size: 27),
+                ),
               ),
         bottomNavigationBar: NavigationBar(
-          height: 72,
-          backgroundColor: C.surface,
-          indicatorColor: C.forestSoft,
+          height: 78,
           selectedIndex: selected,
           onDestinationSelected: (v) => setState(() => selected = v),
           destinations: const [
@@ -599,10 +608,7 @@ class DesktopNav extends StatelessWidget {
               FilledButton.icon(
                 onPressed: onAdd,
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  minimumSize: const Size.fromHeight(50),
                 ),
                 icon: const Icon(Icons.add, size: 20),
                 label: const Text('本を追加'),
@@ -641,21 +647,21 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Material(
-      color: active ? C.forestSoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+      color: active ? C.sageSoft : Colors.transparent,
+      shape: const StadiumBorder(),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        customBorder: const StadiumBorder(),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           child: Row(
             children: [
-              Icon(icon, size: 21, color: active ? C.forest : C.muted),
+              Icon(icon, size: 21, color: active ? C.sage : C.muted),
               const SizedBox(width: 13),
               Text(
                 label,
                 style: TextStyle(
-                  color: active ? C.forest : C.ink,
+                  color: active ? C.sage : C.ink,
                   fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
@@ -680,13 +686,13 @@ class Brand extends StatelessWidget {
         const SizedBox(width: 10),
         Text(
           '本ごよみ',
-          style: serif(compact ? 21 : 24).copyWith(letterSpacing: 2.2),
+          style: serif(compact ? 21 : 24).copyWith(letterSpacing: 1.2),
         ),
         if (!compact) ...[
           const SizedBox(width: 8),
           const Text(
             '読書記録',
-            style: TextStyle(color: C.muted, fontSize: 11, letterSpacing: 1.4),
+            style: TextStyle(color: C.muted, fontSize: 11, letterSpacing: .6),
           ),
         ],
       ],
@@ -697,20 +703,28 @@ class Brand extends StatelessWidget {
 class BookmarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Path()
-      ..moveTo(3, 1)
-      ..lineTo(size.width - 3, 1)
-      ..lineTo(size.width - 3, size.height - 2)
-      ..lineTo(size.width / 2, size.height - 9)
-      ..lineTo(3, size.height - 2)
+    // 角を落とし、裾の切り込みもゆるい曲線にした栞。
+    final left = 3.0;
+    final right = size.width - 3;
+    final bottom = size.height - 2;
+    final path = Path()
+      ..moveTo(left, 8)
+      ..quadraticBezierTo(left, 1, left + 7, 1)
+      ..lineTo(right - 7, 1)
+      ..quadraticBezierTo(right, 1, right, 8)
+      ..lineTo(right, bottom - 2)
+      ..quadraticBezierTo(right, bottom + 1, right - 3, bottom - 1)
+      ..quadraticBezierTo(size.width / 2, bottom - 10, left + 3, bottom - 1)
+      ..quadraticBezierTo(left, bottom + 1, left, bottom - 2)
       ..close();
-    canvas.drawPath(p, Paint()..color = C.clay);
+    canvas.drawPath(path, Paint()..color = C.apricot);
     canvas.drawLine(
-      const Offset(8, 7),
-      Offset(size.width - 8, 7),
+      Offset(left + 6, 9),
+      Offset(right - 6, 9),
       Paint()
-        ..color = C.paper.withValues(alpha: .8)
-        ..strokeWidth = 1,
+        ..color = C.paper.withValues(alpha: .75)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round,
     );
   }
 
@@ -787,10 +801,10 @@ class DashboardScreen extends StatelessWidget {
                               color: C.muted,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              letterSpacing: 1.5,
+                              letterSpacing: .6,
                             ),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 12),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -802,24 +816,34 @@ class DashboardScreen extends StatelessWidget {
                                   children: [
                                     Text(
                                       '今月は',
-                                      style: serif(29, weight: FontWeight.w500),
+                                      style: serif(28, weight: FontWeight.w500),
                                     ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '${thisMonthReads.length}',
-                                      style: serif(
-                                        50,
-                                        color: C.clay,
-                                        height: 1,
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: C.apricotSoft,
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        '${thisMonthReads.length}',
+                                        style: serif(
+                                          44,
+                                          color: C.apricot,
+                                          height: 1.2,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(width: 3),
+                                    const SizedBox(width: 6),
                                     Padding(
                                       padding: const EdgeInsets.only(bottom: 2),
                                       child: Text(
                                         '回',
                                         style: serif(
-                                          29,
+                                          28,
                                           weight: FontWeight.w500,
                                         ),
                                       ),
@@ -827,13 +851,14 @@ class DashboardScreen extends StatelessWidget {
                                   ],
                                 ),
                               ),
+                              const SizedBox(height: 4),
                               Text(
                                 '本を読み終えました。',
-                                style: serif(29, weight: FontWeight.w500),
+                                style: serif(28, weight: FontWeight.w500),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 9),
+                          const SizedBox(height: 10),
                           Text(
                             difference == 0
                                 ? '先月と同じペースです。'
@@ -845,14 +870,29 @@ class DashboardScreen extends StatelessWidget {
                               fontSize: 13,
                             ),
                           ),
-                          const SizedBox(height: 30),
+                          const SizedBox(height: 28),
                           ReadingLedger(
                             values: [
-                              ('本棚', '${books.length}', ''),
-                              ('読みたい', '$wantToRead', ''),
-                              ('積読', '$unread', ''),
-                              ('読書中', '$reading', ''),
-                              ('読了した本', '$completed', '全$readCount回'),
+                              ('本棚', '${books.length}', '', C.paperDeep),
+                              (
+                                '読みたい',
+                                '$wantToRead',
+                                '',
+                                ReadingStatus.wantToRead.soft,
+                              ),
+                              ('積読', '$unread', '', ReadingStatus.unread.soft),
+                              (
+                                '読書中',
+                                '$reading',
+                                '',
+                                ReadingStatus.reading.soft,
+                              ),
+                              (
+                                '読了した本',
+                                '$completed',
+                                '全$readCount回',
+                                ReadingStatus.completed.soft,
+                              ),
                             ],
                           ),
                           const SizedBox(height: 44),
@@ -863,8 +903,8 @@ class DashboardScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 44),
                           const SectionTitle(
-                            eyebrow: 'ON THE DESK',
                             title: 'いま読んでいる本',
+                            note: '栞をはさんだままの本',
                           ),
                           const SizedBox(height: 18),
                           LayoutBuilder(
@@ -903,6 +943,21 @@ class DashboardScreen extends StatelessWidget {
   }
 }
 
+class ScreenTitle extends StatelessWidget {
+  const ScreenTitle({super.key, required this.title, required this.note});
+  final String title;
+  final String note;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, style: serif(30)),
+      const SizedBox(height: 3),
+      Text(note, style: noteStyle),
+    ],
+  );
+}
+
 class PageHeader extends StatelessWidget {
   const PageHeader({super.key, required this.onSearch});
 
@@ -931,23 +986,26 @@ class PageHeader extends StatelessWidget {
 
 class ReadingLedger extends StatelessWidget {
   const ReadingLedger({super.key, required this.values});
-  final List<(String, String, String)> values;
+
+  /// 数値・ラベル・添え書き・地色の組。
+  final List<(String, String, String, Color)> values;
+
   @override
-  Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
-      border: Border.symmetric(horizontal: BorderSide(color: C.line)),
-    ),
-    padding: const EdgeInsets.symmetric(vertical: 20),
-    child: Row(
-      children: [
-        for (var i = 0; i < values.length; i++) ...[
-          if (i > 0)
-            const SizedBox(height: 44, child: VerticalDivider(width: 1)),
-          Expanded(
+  Widget build(BuildContext context) => Row(
+    children: [
+      for (var i = 0; i < values.length; i++) ...[
+        if (i > 0) const SizedBox(width: 8),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 6),
+            decoration: BoxDecoration(
+              color: values[i].$4,
+              borderRadius: BorderRadius.circular(R.card),
+            ),
             child: Column(
               children: [
-                Text(values[i].$2, style: serif(27, height: 1)),
-                const SizedBox(height: 7),
+                Text(values[i].$2, style: serif(26, height: 1)),
+                const SizedBox(height: 8),
                 FittedBox(
                   child: Text(
                     values[i].$1,
@@ -959,38 +1017,34 @@ class ReadingLedger extends StatelessWidget {
                   ),
                 ),
                 if (values[i].$3.isNotEmpty)
-                  Text(
-                    values[i].$3,
-                    style: const TextStyle(color: C.muted, fontSize: 9),
+                  FittedBox(
+                    child: Text(
+                      values[i].$3,
+                      style: const TextStyle(color: C.muted, fontSize: 9),
+                    ),
                   ),
               ],
             ),
           ),
-        ],
+        ),
       ],
-    ),
+    ],
   );
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle({super.key, required this.eyebrow, required this.title});
-  final String eyebrow;
+  const SectionTitle({super.key, required this.title, this.note});
   final String title;
+  final String? note;
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        eyebrow,
-        style: const TextStyle(
-          color: C.clay,
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.8,
-        ),
-      ),
-      const SizedBox(height: 4),
-      Text(title, style: serif(21)),
+      Text(title, style: serif(20)),
+      if (note case final note?) ...[
+        const SizedBox(height: 2),
+        Text(note, style: noteStyle),
+      ],
     ],
   );
 }
@@ -1010,7 +1064,7 @@ class MonthlyPanel extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionTitle(eyebrow: 'MONTHLY NOTES', title: '月ごとの読了'),
+        const SectionTitle(title: '月ごとの読了', note: '直近6か月の読み終えた回数'),
         const SizedBox(height: 24),
         MonthlyBars(books: allBooks),
         const SizedBox(height: 24),
@@ -1047,15 +1101,16 @@ class MonthlyPanel extends StatelessWidget {
 }
 
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child});
+  const Panel({super.key, required this.child, this.padding = 24});
   final Widget child;
+  final double padding;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(22),
+    padding: EdgeInsets.all(padding),
     decoration: BoxDecoration(
       color: C.surface,
-      border: Border.all(color: C.line),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: R.panelRadius,
+      boxShadow: softShadow(),
     ),
     child: child,
   );
@@ -1089,7 +1144,7 @@ class MonthlyBars extends StatelessWidget {
     ];
     final maxValue = math.max(1, values.fold<int>(0, math.max));
     return SizedBox(
-      height: 142,
+      height: 148,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -1103,30 +1158,35 @@ class MonthlyBars extends StatelessWidget {
                     Text(
                       '${values[i]}',
                       style: TextStyle(
-                        color: i == 5 ? C.clay : C.muted,
+                        color: i == 5 ? C.apricot : C.muted,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    Flexible(
-                      child: FractionallySizedBox(
-                        heightFactor: values[i] / maxValue,
-                        alignment: Alignment.bottomCenter,
-                        child: Container(
-                          width: 22,
-                          decoration: BoxDecoration(
-                            color: i == 5
-                                ? C.clay
-                                : C.forest.withValues(alpha: .78),
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(3),
+                    const SizedBox(height: 6),
+                    // うすい下地を敷いた上に、丸い棒を重ねる。
+                    Expanded(
+                      child: Container(
+                        width: 26,
+                        decoration: BoxDecoration(
+                          color: C.paper,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: FractionallySizedBox(
+                          heightFactor: values[i] / maxValue,
+                          alignment: Alignment.bottomCenter,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: i == 5
+                                  ? C.apricot
+                                  : C.sage.withValues(alpha: .7),
+                              borderRadius: BorderRadius.circular(13),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 9),
                     Text(
                       '${targets[i].month}月',
                       style: const TextStyle(color: C.muted, fontSize: 10),
@@ -1175,15 +1235,15 @@ class ReadingCalendar extends StatelessWidget {
           Row(
             children: [
               const Expanded(
-                child: SectionTitle(eyebrow: 'READING DAYS', title: '読了カレンダー'),
+                child: SectionTitle(title: '読了カレンダー', note: '読み終えた日に印がつきます'),
               ),
               Text(
                 '${month.year}.${month.month.toString().padLeft(2, '0')}',
                 style: const TextStyle(
                   color: C.muted,
                   fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: .4,
                 ),
               ),
             ],
@@ -1206,7 +1266,7 @@ class ReadingCalendar extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -1225,41 +1285,66 @@ class ReadingCalendar extends StatelessWidget {
                   today.day == day;
               return Center(
                 child: Container(
-                  width: 30,
-                  height: 30,
+                  width: 34,
+                  height: 34,
                   alignment: Alignment.center,
-                  decoration: read
-                      ? BoxDecoration(
-                          color: isToday ? C.clay : C.forest,
-                          shape: BoxShape.circle,
-                        )
-                      : null,
+                  decoration: BoxDecoration(
+                    color: read
+                        ? (isToday ? C.apricotSoft : C.sageSoft)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: isToday && !read
+                        ? Border.all(color: C.apricotSoft, width: 2)
+                        : null,
+                  ),
                   child: Text(
                     '$day',
                     style: TextStyle(
-                      color: read ? Colors.white : C.ink,
-                      fontSize: 11,
-                      fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+                      color: read
+                          ? (isToday ? C.apricot : C.sage)
+                          : C.ink.withValues(alpha: .75),
+                      fontSize: 12,
+                      fontWeight: read || isToday
+                          ? FontWeight.w700
+                          : FontWeight.w500,
                     ),
                   ),
                 ),
               );
             },
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Icon(Icons.circle, size: 8, color: C.clay),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  reads.isEmpty
-                      ? 'この月の読了記録はありません'
-                      : '${reads.length}回の読了記録があります',
-                  style: const TextStyle(color: C.muted, fontSize: 11),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: C.paperDeep,
+              borderRadius: BorderRadius.circular(R.small),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: C.sageSoft,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: C.sage.withValues(alpha: .35),
+                      width: 1.4,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    reads.isEmpty
+                        ? 'この月の読了記録はありません'
+                        : '${reads.length}回の読了記録があります',
+                    style: const TextStyle(color: C.muted, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1326,21 +1411,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'READING CALENDAR',
-                              style: TextStyle(
-                                color: C.clay,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 2,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text('読書カレンダー', style: serif(32)),
-                          ],
+                        child: ScreenTitle(
+                          title: '読書カレンダー',
+                          note: '読み終えた日を、月ごとに。',
                         ),
                       ),
                       IconButton(
@@ -1434,13 +1507,11 @@ class CalendarReadList extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(eyebrow: 'THIS MONTH', title: '${month.month}月に読んだ本'),
-        const SizedBox(height: 6),
-        Text(
-          '${reads.length}回の読了記録',
-          style: const TextStyle(color: C.muted, fontSize: 12),
+        SectionTitle(
+          title: '${month.month}月に読んだ本',
+          note: '${reads.length}回の読了記録',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         for (var index = 0; index < reads.length; index++) ...[
           InkWell(
             onTap: () => onBookTap(reads[index].$1),
@@ -1473,7 +1544,7 @@ class CalendarReadList extends StatelessWidget {
                   Text(
                     '${reads[index].$2.day}日',
                     style: const TextStyle(
-                      color: C.forest,
+                      color: C.sage,
                       fontWeight: FontWeight.w700,
                       fontSize: 12,
                     ),
@@ -1494,50 +1565,64 @@ class CurrentBookTile extends StatelessWidget {
   final BookRecord book;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => Material(
-    color: C.surface,
-    shape: RoundedRectangleBorder(
-      side: const BorderSide(color: C.line),
-      borderRadius: BorderRadius.circular(10),
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      borderRadius: R.cardRadius,
+      boxShadow: softShadow(blur: 20, y: 8),
     ),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            BookCover(book: book, width: 58, height: 86),
-            const SizedBox(width: 15),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    book.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    book.author,
-                    style: const TextStyle(color: C.muted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 13),
-                  Text(
-                    '${book.startedAt!.month}月${book.startedAt!.day}日から読書中',
-                    style: const TextStyle(
-                      color: C.clay,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+    child: Material(
+      color: C.surface,
+      shape: RoundedRectangleBorder(borderRadius: R.cardRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: R.cardRadius,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              BookCover(book: book, width: 58, height: 86),
+              const SizedBox(width: 15),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      book.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      book.author,
+                      style: const TextStyle(color: C.muted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 13),
+                    if (book.startedAt case final started?)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: C.apricotSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${started.month}月${started.day}日から読書中',
+                          style: const TextStyle(
+                            color: C.apricot,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const Icon(Icons.chevron_right, color: C.muted),
-          ],
+              const Icon(Icons.chevron_right, color: C.muted),
+            ],
+          ),
         ),
       ),
     ),
@@ -1585,21 +1670,9 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'MY LIBRARY',
-                              style: TextStyle(
-                                color: C.clay,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 2,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text('本棚', style: serif(32)),
-                          ],
+                        child: ScreenTitle(
+                          title: '本棚',
+                          note: '読んだ本も、これから読む本も。',
                         ),
                       ),
                       Text(
@@ -1645,6 +1718,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                                     .where((b) => b.status == s)
                                     .length,
                                 active: filter == s,
+                                accent: s.color,
+                                accentSoft: s.soft,
                                 onTap: () => setState(() => filter = s),
                               ),
                           ],
@@ -1701,28 +1776,32 @@ class FilterButton extends StatelessWidget {
     required this.count,
     required this.active,
     required this.onTap,
+    this.accent = C.sage,
+    this.accentSoft = C.sageSoft,
   });
   final String label;
   final int count;
   final bool active;
   final VoidCallback onTap;
+  final Color accent;
+  final Color accentSoft;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 8),
     child: Material(
-      color: active ? C.ink : Colors.transparent,
-      shape: StadiumBorder(side: BorderSide(color: active ? C.ink : C.line)),
+      color: active ? accentSoft : C.paperDeep,
+      shape: const StadiumBorder(),
       child: InkWell(
         onTap: onTap,
         customBorder: const StadiumBorder(),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Text(
             '$label  $count',
             style: TextStyle(
-              color: active ? Colors.white : C.ink,
+              color: active ? accent : C.muted,
               fontSize: 12,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ),
@@ -1820,22 +1899,18 @@ class BookCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final imageUrl = book.coverImageUrl;
+    final radius = BorderRadius.circular(
+      math.min(R.cover, math.max(6, width * .11)),
+    );
     if (imageUrl != null && imageUrl.isNotEmpty) {
       return Container(
         width: width,
         height: height,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: C.surface,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: C.ink.withValues(alpha: .12)),
-          boxShadow: [
-            BoxShadow(
-              color: C.ink.withValues(alpha: .12),
-              blurRadius: 8,
-              offset: const Offset(2, 5),
-            ),
-          ],
+          color: C.paperDeep,
+          borderRadius: radius,
+          boxShadow: softShadow(blur: 18, y: 7, opacity: .13),
         ),
         child: Image.network(
           imageUrl,
@@ -1873,16 +1948,19 @@ class _FallbackBookCover extends StatelessWidget {
       height: height,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: book.coverColor,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: C.ink.withValues(alpha: .12)),
-        boxShadow: [
-          BoxShadow(
-            color: C.ink.withValues(alpha: .12),
-            blurRadius: 8,
-            offset: const Offset(2, 5),
-          ),
-        ],
+        // 一色べたではなく、上から下へごくわずかに明度を落とす。
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(book.coverColor, Colors.white, .1)!,
+            book.coverColor,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(
+          math.min(R.cover, math.max(6, width * .11)),
+        ),
+        boxShadow: softShadow(blur: 18, y: 7, opacity: .13),
       ),
       child: Stack(
         children: [
@@ -1891,7 +1969,7 @@ class _FallbackBookCover extends StatelessWidget {
             top: 0,
             bottom: 0,
             width: math.max(4, width * .05),
-            child: ColoredBox(color: Colors.black.withValues(alpha: .12)),
+            child: ColoredBox(color: Colors.black.withValues(alpha: .09)),
           ),
           Positioned(
             top: height * .12,
@@ -2020,7 +2098,7 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: C.clay),
+            style: FilledButton.styleFrom(backgroundColor: C.apricot),
             child: const Text('削除'),
           ),
         ],
@@ -2071,7 +2149,7 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
                                 ? 'まだ読了記録はありません'
                                 : '${b.readCount}回読み終えました',
                             style: const TextStyle(
-                              color: C.forest,
+                              color: C.sage,
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -2083,15 +2161,20 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
                 ),
                 const SizedBox(height: 28),
                 Material(
-                  color: C.surface,
-                  shape: RoundedRectangleBorder(
-                    side: const BorderSide(color: C.line),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  color: b.status.soft,
+                  shape: RoundedRectangleBorder(borderRadius: R.cardRadius),
                   child: ListTile(
                     onTap: chooseStatus,
+                    shape: RoundedRectangleBorder(borderRadius: R.cardRadius),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 6,
+                    ),
                     leading: Icon(Icons.swap_horiz, color: b.status.color),
-                    title: const Text('ステータスを変更'),
+                    title: const Text(
+                      'ステータスを変更',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                     subtitle: Text('現在：${b.status.label}'),
                     trailing: const Icon(Icons.chevron_right),
                   ),
@@ -2138,11 +2221,7 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
                 OutlinedButton.icon(
                   onPressed: edit,
                   style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    side: const BorderSide(color: C.line),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    minimumSize: const Size.fromHeight(52),
                   ),
                   icon: const Icon(Icons.edit_outlined, size: 19),
                   label: const Text('本の情報と日付を編集'),
@@ -2151,8 +2230,8 @@ class _BookDetailSheetState extends State<BookDetailSheet> {
                 TextButton.icon(
                   onPressed: deleteBook,
                   style: TextButton.styleFrom(
-                    foregroundColor: C.clay,
-                    minimumSize: const Size.fromHeight(46),
+                    foregroundColor: C.apricot,
+                    minimumSize: const Size.fromHeight(50),
                   ),
                   icon: const Icon(Icons.delete_outline, size: 19),
                   label: const Text('本棚から削除'),
@@ -2319,7 +2398,7 @@ class _BookEditDialogState extends State<BookEditDialog> {
               Text(
                 '${i + 1}回目',
                 style: const TextStyle(
-                  color: C.forest,
+                  color: C.sage,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2354,17 +2433,17 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: status.color.withValues(alpha: .11),
-      borderRadius: BorderRadius.circular(4),
+      color: status.soft,
+      borderRadius: BorderRadius.circular(999),
     ),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
       child: Text(
         status.label,
         style: TextStyle(
           color: status.color,
           fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
         ),
       ),
     ),
@@ -2383,9 +2462,11 @@ class DetailRow extends StatelessWidget {
   final IconData icon;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 13),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: C.line)),
+    margin: const EdgeInsets.only(top: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+    decoration: BoxDecoration(
+      color: C.paperDeep,
+      borderRadius: BorderRadius.circular(R.small),
     ),
     child: Row(
       children: [
@@ -2502,13 +2583,13 @@ class _AddBookSheetState extends State<AddBookSheet> {
               ),
               const SizedBox(height: 24),
               Material(
-                color: C.forest,
-                borderRadius: BorderRadius.circular(10),
+                color: C.sage,
+                borderRadius: R.cardRadius,
                 child: InkWell(
                   onTap: scanIsbn,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: R.cardRadius,
                   child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 20),
                     child: Row(
                       children: [
                         Icon(
@@ -2605,14 +2686,14 @@ class _AddBookSheetState extends State<AddBookSheet> {
                 const SizedBox(height: 8),
                 if (searchError != null)
                   Container(
-                    padding: const EdgeInsets.all(18),
+                    padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: C.paper,
-                      borderRadius: BorderRadius.circular(8),
+                      color: C.paperDeep,
+                      borderRadius: R.cardRadius,
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.cloud_off_outlined, color: C.clay),
+                        const Icon(Icons.cloud_off_outlined, color: C.apricot),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
@@ -2628,10 +2709,10 @@ class _AddBookSheetState extends State<AddBookSheet> {
                   )
                 else if (searchResults.isEmpty)
                   Container(
-                    padding: const EdgeInsets.all(18),
+                    padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: C.paper,
-                      borderRadius: BorderRadius.circular(8),
+                      color: C.paperDeep,
+                      borderRadius: R.cardRadius,
                     ),
                     child: const Row(
                       children: [
@@ -2763,7 +2844,7 @@ class _ManualBookDialogState extends State<ManualBookDialog> {
             ? '著者不明'
             : authorController.text.trim(),
         status: ReadingStatus.unread,
-        coverColor: C.forest,
+        coverColor: C.sage,
         coverAccent: const Color(0xFFE4C878),
         registeredAt: DateTime.now(),
         publisher: publisherController.text.trim().isEmpty
@@ -2912,11 +2993,8 @@ class SearchResult extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        border: Border.all(color: C.line),
-        borderRadius: BorderRadius.circular(10),
-      ),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: C.paperDeep, borderRadius: R.cardRadius),
       child: Row(
         children: [
           BookCover(book: book, width: 54, height: 82),
@@ -2959,14 +3037,235 @@ class SheetHandle extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 11),
     child: Container(
-      width: 38,
-      height: 4,
+      width: 44,
+      height: 5,
       decoration: BoxDecoration(
         color: C.line,
-        borderRadius: BorderRadius.circular(2),
+        borderRadius: BorderRadius.circular(3),
       ),
     ),
   );
+}
+
+/// 取り込みを始める前に、どのファイルを選ぶのかを伝える。
+class BooklogImportIntroDialog extends StatelessWidget {
+  const BooklogImportIntroDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('ブクログから取り込む', style: serif(21)),
+    content: SizedBox(
+      width: 460,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('ブクログ（パソコンのWeb版）の本棚からエクスポートしたCSVファイルを選んでください。'),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: C.paperDeep,
+              borderRadius: R.cardRadius,
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CSVの書き出し方',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                SizedBox(height: 6),
+                Text(
+                  'ブクログの本棚を開き、スパナのマークから「エクスポート」を選ぶとCSVを保存できます。',
+                  style: TextStyle(color: C.muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'タイトル・著者・出版社・ISBN・読書状況・登録日・読了日を取り込みます。'
+            '評価とレビュー、タグは取り込みません。すでに本棚にある本は追加しません。',
+            style: TextStyle(color: C.muted, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, false),
+        child: const Text('キャンセル'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, true),
+        child: const Text('CSVを選ぶ'),
+      ),
+    ],
+  );
+}
+
+/// 読み取った内訳を見せて、取り込むかどうかを決めてもらう。
+class BooklogImportDialog extends StatelessWidget {
+  const BooklogImportDialog({
+    super.key,
+    required this.plan,
+    required this.fileName,
+  });
+
+  final BooklogImportPlan plan;
+  final String fileName;
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = plan.books.take(4).toList();
+    return AlertDialog(
+      title: Text(plan.isEmpty ? '取り込む本がありません' : '取り込む内容', style: serif(21)),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                fileName,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: C.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              if (plan.isEmpty)
+                const Text(
+                  'このCSVから新しく追加できる本はありませんでした。'
+                  'すでに本棚にある本は取り込みません。',
+                )
+              else ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${plan.books.length}',
+                      style: serif(40, color: C.sage, height: 1),
+                    ),
+                    const SizedBox(width: 6),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text('冊を追加します', style: serif(17)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final status in ReadingStatus.values)
+                      if (plan.countOf(status) > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: status.soft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${status.label} ${plan.countOf(status)}',
+                            style: TextStyle(
+                              color: status.color,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                for (final book in preview)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      children: [
+                        BookCover(book: book, width: 34, height: 51),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                book.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                book.author,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: C.muted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (plan.books.length > preview.length)
+                  Text(
+                    'ほか${plan.books.length - preview.length}冊',
+                    style: const TextStyle(color: C.muted, fontSize: 12),
+                  ),
+              ],
+              if (plan.duplicates > 0 || plan.unreadableRows > 0) ...[
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: C.paperDeep,
+                    borderRadius: R.cardRadius,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (plan.duplicates > 0)
+                        Text(
+                          'すでに本棚にある本${plan.duplicates}冊は追加しません。',
+                          style: const TextStyle(color: C.muted, fontSize: 12),
+                        ),
+                      if (plan.unreadableRows > 0)
+                        Text(
+                          'タイトルもISBNもない${plan.unreadableRows}行は読み取れませんでした。',
+                          style: const TextStyle(color: C.muted, fontSize: 12),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(plan.isEmpty ? '閉じる' : 'キャンセル'),
+        ),
+        if (!plan.isEmpty)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('${plan.books.length}冊を取り込む'),
+          ),
+      ],
+    );
+  }
 }
 
 class SettingsScreen extends StatelessWidget {
@@ -2974,6 +3273,7 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.books,
     required this.onExport,
+    required this.onImport,
     required this.exportDestination,
     required this.onExportDestinationChanged,
     required this.weekStart,
@@ -2984,6 +3284,7 @@ class SettingsScreen extends StatelessWidget {
 
   final List<BookRecord> books;
   final Future<void> Function() onExport;
+  final Future<void> Function() onImport;
   final ExportDestination exportDestination;
   final ValueChanged<ExportDestination> onExportDestinationChanged;
   final WeekStart weekStart;
@@ -3102,55 +3403,47 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'PREFERENCES & DATA',
-                  style: TextStyle(
-                    color: C.clay,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 2,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text('設定', style: serif(32)),
-                const SizedBox(height: 28),
+                const ScreenTitle(title: '設定', note: 'データの持ち出しと、表示のきまり。'),
+                const SizedBox(height: 26),
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(22),
                   decoration: BoxDecoration(
-                    color: C.forest,
-                    borderRadius: BorderRadius.circular(12),
+                    color: C.sageSoft,
+                    borderRadius: R.panelRadius,
                   ),
                   child: Row(
                     children: [
-                      const Icon(
-                        Icons.cloud_done_outlined,
-                        color: Colors.white,
-                        size: 26,
+                      Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: C.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.cloud_done_outlined,
+                          color: C.sage,
+                          size: 23,
+                        ),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'この端末に保存されています',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
+                            Text('この端末に保存されています', style: serif(16)),
+                            const SizedBox(height: 2),
                             Text(
                               '${books.length}冊のデータを端末内に保存',
                               style: const TextStyle(
-                                color: Color(0xFFDDE7E2),
+                                color: C.muted,
                                 fontSize: 11,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.check_circle, color: Colors.white70),
                     ],
                   ),
                 ),
@@ -3160,13 +3453,19 @@ class SettingsScreen extends StatelessWidget {
                   onTap: (index) {
                     if (index == 0) chooseExportDestination(context);
                     if (index == 1) onExport();
+                    if (index == 2) onImport();
                   },
                   items: [
                     (Icons.folder_outlined, '書き出し先', exportDestination.label),
                     (
-                      Icons.file_download_outlined,
+                      Icons.file_upload_outlined,
                       'データを書き出す',
                       '${exportDestination.label}へ・CSV／JSON',
+                    ),
+                    (
+                      Icons.file_download_outlined,
+                      'ブクログから取り込む',
+                      'エクスポートしたCSVを読み込む',
                     ),
                   ],
                 ),
@@ -3217,17 +3516,17 @@ class SettingsGroup extends StatelessWidget {
           title,
           style: const TextStyle(
             color: C.muted,
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
-            letterSpacing: .8,
           ),
         ),
       ),
       Container(
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: C.surface,
-          border: Border.all(color: C.line),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: R.cardRadius,
+          boxShadow: softShadow(blur: 20, y: 8),
         ),
         child: Column(
           children: [
@@ -3236,15 +3535,26 @@ class SettingsGroup extends StatelessWidget {
                 onTap: onTap == null ? null : () => onTap!(index),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
+                    horizontal: 18,
+                    vertical: 15,
                   ),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: C.line)),
+                  decoration: BoxDecoration(
+                    border: index == items.length - 1
+                        ? null
+                        : const Border(bottom: BorderSide(color: C.line)),
                   ),
                   child: Row(
                     children: [
-                      Icon(items[index].$1, color: C.forest, size: 21),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: C.sageSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(items[index].$1, color: C.sage, size: 19),
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(

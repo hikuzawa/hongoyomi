@@ -2,6 +2,36 @@ import 'package:flutter/material.dart';
 
 enum ReadingStatus { wantToRead, unread, reading, completed }
 
+/// 表紙画像がない本のための、やわらかい色みの背表紙パレット。
+const bookCoverPalette = [
+  Color(0xFF5F8A73),
+  Color(0xFFC1795C),
+  Color(0xFF6E86A0),
+  Color(0xFF8E9C7B),
+  Color(0xFFB0748A),
+  Color(0xFFD2A25C),
+];
+
+const bookCoverAccents = [
+  Color(0xFFF2E4C9),
+  Color(0xFFF7E9DF),
+  Color(0xFFE7EEF3),
+  Color(0xFFEFF2E6),
+  Color(0xFFF7E7EC),
+  Color(0xFFFBF1DC),
+];
+
+int _paletteIndex(String title) {
+  final sum = title.codeUnits.fold<int>(0, (total, unit) => total + unit);
+  return sum % bookCoverPalette.length;
+}
+
+/// タイトルから決まる、いつも同じ表紙の地色。
+Color coverColorFor(String title) => bookCoverPalette[_paletteIndex(title)];
+
+/// [coverColorFor]と対になる差し色。
+Color coverAccentFor(String title) => bookCoverAccents[_paletteIndex(title)];
+
 String? normalizeIsbn(String? value) {
   if (value == null) return null;
   final normalized = value.replaceAll(RegExp(r'[^0-9Xx]'), '').toUpperCase();

@@ -21,7 +21,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.auto_stories_outlined));
     await tester.pumpAndSettle();
 
-    expect(find.text('MY LIBRARY'), findsOneWidget);
+    expect(find.text('本棚'), findsWidgets);
+    expect(find.text('読んだ本も、これから読む本も。'), findsOneWidget);
     expect(find.text('タイトル・著者・ISBNで検索'), findsOneWidget);
     expect(find.text('すべて  8'), findsOneWidget);
   });
@@ -34,7 +35,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.calendar_month_outlined));
     await tester.pumpAndSettle();
 
-    expect(find.text('READING CALENDAR'), findsOneWidget);
+    expect(find.text('読み終えた日を、月ごとに。'), findsOneWidget);
     expect(find.text('8月に読んだ本'), findsOneWidget);
   });
 
@@ -64,6 +65,28 @@ void main() {
     expect(find.text('毎回選ぶ'), findsOneWidget);
     expect(find.text('APIアクセス'), findsNothing);
   });
+
+  testWidgets(
+    'settings explains the booklog CSV import before picking a file',
+    (tester) async {
+      await tester.pumpWidget(const ReadingLogApp());
+
+      await tester.tap(find.byIcon(Icons.tune_outlined));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('ブクログから取り込む'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ブクログから取り込む'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('CSVの書き出し方'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'CSVを選ぶ'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'キャンセル'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('CSVの書き出し方'), findsNothing);
+    },
+  );
 
   testWidgets('book status is selected before adding a search result', (
     tester,
@@ -143,6 +166,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Google Driveへ・CSV／JSON'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('週の始まり'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('週の始まり'));
     await tester.pumpAndSettle();
     expect(find.text('日曜日'), findsOneWidget);

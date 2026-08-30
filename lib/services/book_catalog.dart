@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/book_record.dart';
@@ -135,21 +134,13 @@ class HttpBookCatalog implements BookCatalog {
     String? isbn,
     String? coverImageUrl,
   }) {
-    const colors = [
-      Color(0xFF294B40),
-      Color(0xFF8A432F),
-      Color(0xFF435C6D),
-      Color(0xFF7D896D),
-      Color(0xFFC65C3D),
-    ];
-    final index = title.codeUnits.fold<int>(0, (sum, value) => sum + value);
     return BookRecord(
       id: sourceId,
       title: title,
       author: author?.isNotEmpty == true ? author! : '著者不明',
       status: ReadingStatus.unread,
-      coverColor: colors[index % colors.length],
-      coverAccent: const Color(0xFFE7D9AE),
+      coverColor: coverColorFor(title),
+      coverAccent: coverAccentFor(title),
       registeredAt: DateTime.now(),
       publisher: publisher,
       isbn: isbn,
