@@ -23,7 +23,10 @@ void main() {
 
     expect(find.text('MY LIBRARY'), findsOneWidget);
     expect(find.text('タイトル・著者・ISBNで検索'), findsOneWidget);
-    expect(find.text('すべて  8'), findsOneWidget);
+    expect(find.text('すべて\n8'), findsOneWidget);
+    expect(find.text('読了\n4'), findsOneWidget);
+    expect(find.text('著者別'), findsOneWidget);
+    expect(find.text('出版社別'), findsOneWidget);
   });
 
   testWidgets('reading calendar has its own navigation destination', (
@@ -36,6 +39,28 @@ void main() {
 
     expect(find.text('READING CALENDAR'), findsOneWidget);
     expect(find.text('8月に読んだ本'), findsOneWidget);
+  });
+
+  testWidgets('calendar and bookshelf fit an iPhone 11 Pro width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const ReadingLogApp());
+
+    await tester.tap(find.byIcon(Icons.calendar_month_outlined));
+    await tester.pumpAndSettle();
+    final title = tester.widget<Text>(find.text('読書カレンダー'));
+    expect(title.maxLines, 1);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byIcon(Icons.auto_stories_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('読了\n4'), findsOneWidget);
+    expect(find.text('出版社別'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('book search does not return an unrelated fixed result', (
@@ -142,7 +167,11 @@ void main() {
     await tester.tap(find.text('Google Drive'));
     await tester.pumpAndSettle();
     expect(find.text('Google Driveへ・CSV／JSON'), findsOneWidget);
+    expect(find.text('書き出しタイミング'), findsOneWidget);
+    expect(find.text('Google Drive接続'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('週の始まり'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('週の始まり'));
     await tester.pumpAndSettle();
     expect(find.text('日曜日'), findsOneWidget);

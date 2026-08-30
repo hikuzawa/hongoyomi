@@ -8,6 +8,7 @@ import 'data/reading_repository.dart';
 import 'models/book_record.dart';
 import 'services/book_catalog.dart';
 import 'services/export_service.dart';
+import 'services/google_drive_export_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -129,12 +130,12 @@ extension ExportDestinationX on ExportDestination {
     ExportDestination.files => 'ファイル',
     ExportDestination.chooseEveryTime => '毎回選ぶ',
   };
+}
 
-  String get instruction => switch (this) {
-    ExportDestination.googleDrive => '次のiPhone共有画面で「Google Drive」を選んで保存してください。',
-    ExportDestination.files => '次のiPhone共有画面で「“ファイル”に保存」を選んでください。',
-    ExportDestination.chooseEveryTime => '次のiPhone共有画面から保存先を選んでください。',
-  };
+enum ExportTiming { manual, automatic }
+
+extension ExportTimingX on ExportTiming {
+  String get label => this == ExportTiming.manual ? '手動' : '自動';
 }
 
 enum WeekStart { monday, sunday }
@@ -308,19 +309,26 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ReadingRepository repository;
   late final BookCatalog catalog;
   late final List<BookRecord> books;
   final exportService = const ExportService();
+  final googleDriveExportService = GoogleDriveExportService();
   int selected = 0;
   late ExportDestination exportDestination;
+  late ExportTiming exportTiming;
+  String? googleDriveAccount;
+  DateTime? lastExportedAt;
+  bool exporting = false;
+  bool exportDirty = false;
   late WeekStart weekStart;
   late AppTimeZone appTimeZone;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     repository = widget.repository ?? MemoryReadingRepository(demoBooks());
     catalog = widget.catalog ?? MemoryBookCatalog(demoSearchCatalog());
     books = repository.loadBooks();
@@ -329,6 +337,17 @@ class _AppShellState extends State<AppShell> {
       (value) => value.name == preferences['export_destination'],
       orElse: () => ExportDestination.chooseEveryTime,
     );
+    exportTiming = ExportTiming.values.firstWhere(
+      (value) => value.name == preferences['export_timing'],
+      orElse: () => ExportTiming.manual,
+    );
+    if (exportDestination != ExportDestination.googleDrive) {
+      exportTiming = ExportTiming.manual;
+    }
+    lastExportedAt = DateTime.tryParse(
+      preferences['last_exported_at']?.toString() ?? '',
+    );
+    exportDirty = preferences['export_dirty'] == true;
     weekStart = WeekStart.values.firstWhere(
       (value) => value.name == preferences['week_start'],
       orElse: () => WeekStart.monday,
@@ -338,6 +357,46 @@ class _AppShellState extends State<AppShell> {
       orElse: () => AppTimeZone.asiaTokyo,
     );
     _backfillMissingCovers();
+    _restoreGoogleDriveConnection();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _runAutomaticExport();
+  }
+
+  Future<void> _restoreGoogleDriveConnection() async {
+    try {
+      final email = await googleDriveExportService.restoreConnection();
+      if (!mounted) return;
+      setState(() => googleDriveAccount = email);
+      await _runAutomaticExport();
+    } catch (_) {
+      // The settings screen remains usable even before Google is configured.
+    }
+  }
+
+  void _markDataChanged() {
+    exportDirty = true;
+    repository.savePreference('export_dirty', true);
+    _runAutomaticExport();
+  }
+
+  Future<void> _runAutomaticExport() async {
+    if (exportTiming != ExportTiming.automatic ||
+        exportDestination != ExportDestination.googleDrive ||
+        googleDriveAccount == null ||
+        exporting ||
+        !exportDirty) {
+      return;
+    }
+    await _uploadToGoogleDrive(interactive: false, showResult: false);
   }
 
   Future<void> _backfillMissingCovers() async {
@@ -372,10 +431,12 @@ class _AppShellState extends State<AppShell> {
       book: book,
       onChanged: () {
         repository.saveBook(book);
+        _markDataChanged();
         setState(() {});
       },
       onDelete: () {
         repository.deleteBook(book.id);
+        _markDataChanged();
         setState(() => books.removeWhere((item) => item.id == book.id));
       },
     ),
@@ -410,6 +471,7 @@ class _AppShellState extends State<AppShell> {
           return;
         }
         repository.saveBook(book);
+        _markDataChanged();
         setState(() => books.insert(0, book));
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -422,26 +484,10 @@ class _AppShellState extends State<AppShell> {
   );
 
   Future<void> exportData() async {
-    final proceed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('${exportDestination.label}へ書き出します', style: serif(21)),
-        content: Text(
-          '${exportDestination.instruction}\n\nCSV 2ファイルとJSON 1ファイルを書き出します。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('共有画面へ'),
-          ),
-        ],
-      ),
-    );
-    if (proceed != true || !mounted) return;
+    if (exportDestination == ExportDestination.googleDrive) {
+      await _uploadToGoogleDrive(interactive: true, showResult: true);
+      return;
+    }
     try {
       final result = await exportService.share(
         context,
@@ -460,9 +506,96 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Future<void> _uploadToGoogleDrive({
+    required bool interactive,
+    required bool showResult,
+  }) async {
+    if (exporting) return;
+    if (mounted) setState(() => exporting = true);
+    try {
+      final email = await googleDriveExportService.upload(
+        books,
+        interactive: interactive,
+      );
+      final exportedAt = DateTime.now();
+      await repository.savePreference('export_dirty', false);
+      await repository.savePreference(
+        'last_exported_at',
+        exportedAt.toIso8601String(),
+      );
+      if (!mounted) return;
+      setState(() {
+        googleDriveAccount = email;
+        lastExportedAt = exportedAt;
+        exportDirty = false;
+      });
+      if (showResult) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Google Driveの「本ごよみ」へ書き出しました')),
+        );
+      }
+    } on GoogleDriveNotConnectedException {
+      if (showResult && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Google Driveに接続してください')));
+      }
+    } catch (_) {
+      if (showResult && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Google Driveへの書き出しに失敗しました')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
+  Future<void> connectGoogleDrive() async {
+    try {
+      final email = await googleDriveExportService.connect();
+      if (!mounted) return;
+      setState(() => googleDriveAccount = email);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$email でGoogle Driveに接続しました')));
+      await _runAutomaticExport();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Google Driveと接続できませんでした')));
+    }
+  }
+
   void changeExportDestination(ExportDestination value) {
     repository.savePreference('export_destination', value.name);
-    setState(() => exportDestination = value);
+    setState(() {
+      exportDestination = value;
+      if (value != ExportDestination.googleDrive) {
+        exportTiming = ExportTiming.manual;
+        repository.savePreference('export_timing', ExportTiming.manual.name);
+      }
+    });
+  }
+
+  void changeExportTiming(ExportTiming value) {
+    if (value == ExportTiming.automatic &&
+        exportDestination != ExportDestination.googleDrive) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('自動書き出しはGoogle Driveを選んだときに使えます')),
+      );
+      return;
+    }
+    repository.savePreference('export_timing', value.name);
+    setState(() {
+      exportTiming = value;
+      if (value == ExportTiming.automatic) exportDirty = true;
+    });
+    if (value == ExportTiming.automatic) {
+      repository.savePreference('export_dirty', true);
+      _runAutomaticExport();
+    }
   }
 
   void changeWeekStart(WeekStart value) {
@@ -492,6 +625,12 @@ class _AppShellState extends State<AppShell> {
           onExport: exportData,
           exportDestination: exportDestination,
           onExportDestinationChanged: changeExportDestination,
+          exportTiming: exportTiming,
+          onExportTimingChanged: changeExportTiming,
+          googleDriveAccount: googleDriveAccount,
+          onConnectGoogleDrive: connectGoogleDrive,
+          lastExportedAt: lastExportedAt,
+          exporting: exporting,
           weekStart: weekStart,
           onWeekStartChanged: changeWeekStart,
           appTimeZone: appTimeZone,
@@ -1322,42 +1461,67 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 constraints: const BoxConstraints(maxWidth: 1180),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'READING CALENDAR',
-                              style: TextStyle(
-                                color: C.clay,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 2,
-                              ),
+                  child: LayoutBuilder(
+                    builder: (_, size) {
+                      final compact = size.maxWidth < 520;
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'READING CALENDAR',
+                                  style: TextStyle(
+                                    color: C.clay,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 2,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  '読書カレンダー',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: serif(compact ? 24 : 32),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 5),
-                            Text('読書カレンダー', style: serif(32)),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => changeMonth(-1),
-                        tooltip: '前の月',
-                        icon: const Icon(Icons.chevron_left),
-                      ),
-                      Text(
-                        '${selectedMonth.year}年${selectedMonth.month}月',
-                        style: serif(16, weight: FontWeight.w600),
-                      ),
-                      IconButton(
-                        onPressed: () => changeMonth(1),
-                        tooltip: '次の月',
-                        icon: const Icon(Icons.chevron_right),
-                      ),
-                    ],
+                          ),
+                          IconButton(
+                            onPressed: () => changeMonth(-1),
+                            tooltip: '前の月',
+                            padding: EdgeInsets.zero,
+                            constraints: BoxConstraints.tightFor(
+                              width: compact ? 32 : 44,
+                              height: 40,
+                            ),
+                            icon: const Icon(Icons.chevron_left),
+                          ),
+                          Text(
+                            '${selectedMonth.year}年${selectedMonth.month}月',
+                            maxLines: 1,
+                            style: serif(
+                              compact ? 14 : 16,
+                              weight: FontWeight.w600,
+                              height: 1,
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => changeMonth(1),
+                            tooltip: '次の月',
+                            padding: EdgeInsets.zero,
+                            constraints: BoxConstraints.tightFor(
+                              width: compact ? 32 : 44,
+                              height: 40,
+                            ),
+                            icon: const Icon(Icons.chevron_right),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -1544,6 +1708,16 @@ class CurrentBookTile extends StatelessWidget {
   );
 }
 
+enum ShelfGrouping { books, author, publisher }
+
+extension ShelfGroupingX on ShelfGrouping {
+  String get label => switch (this) {
+    ShelfGrouping.books => '本',
+    ShelfGrouping.author => '著者',
+    ShelfGrouping.publisher => '出版社',
+  };
+}
+
 class BookshelfScreen extends StatefulWidget {
   const BookshelfScreen({
     super.key,
@@ -1558,6 +1732,7 @@ class BookshelfScreen extends StatefulWidget {
 
 class _BookshelfScreenState extends State<BookshelfScreen> {
   ReadingStatus? filter;
+  ShelfGrouping grouping = ShelfGrouping.books;
   String query = '';
   @override
   Widget build(BuildContext context) {
@@ -1571,6 +1746,20 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   (b.isbn?.contains(query) ?? false)),
         )
         .toList();
+    final grouped = <String, List<BookRecord>>{};
+    if (grouping != ShelfGrouping.books) {
+      for (final book in shown) {
+        final raw = grouping == ShelfGrouping.author
+            ? book.author
+            : (book.publisher ?? '');
+        final key = raw.trim().isEmpty
+            ? (grouping == ShelfGrouping.author ? '著者不明' : '出版社不明')
+            : raw.trim();
+        grouped.putIfAbsent(key, () => []).add(book);
+      }
+    }
+    final groupEntries = grouped.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
     return SafeArea(
       bottom: false,
       child: CustomScrollView(
@@ -1628,26 +1817,46 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            FilterButton(
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilterButton(
                               label: 'すべて',
                               count: widget.books.length,
                               active: filter == null,
                               onTap: () => setState(() => filter = null),
+                              compact: true,
                             ),
-                            for (final s in ReadingStatus.values)
-                              FilterButton(
+                          ),
+                          for (final s in ReadingStatus.values)
+                            Expanded(
+                              child: FilterButton(
                                 label: s.label,
                                 count: widget.books
                                     .where((b) => b.status == s)
                                     .length,
                                 active: filter == s,
                                 onTap: () => setState(() => filter = s),
+                                compact: true,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<ShelfGrouping>(
+                          segments: [
+                            for (final item in ShelfGrouping.values)
+                              ButtonSegment(
+                                value: item,
+                                label: Text('${item.label}別'),
                               ),
                           ],
+                          selected: {grouping},
+                          onSelectionChanged: (selection) =>
+                              setState(() => grouping = selection.first),
+                          showSelectedIcon: false,
                         ),
                       ),
                       const SizedBox(height: 22),
@@ -1670,6 +1879,17 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     : w >= 480
                     ? 4
                     : 3;
+                if (grouping != ShelfGrouping.books) {
+                  return SliverList.separated(
+                    itemCount: groupEntries.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 24),
+                    itemBuilder: (_, index) => BookshelfGroup(
+                      title: groupEntries[index].key,
+                      books: groupEntries[index].value,
+                      onBookTap: widget.onBookTap,
+                    ),
+                  );
+                }
                 return SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: cols,
@@ -1701,14 +1921,16 @@ class FilterButton extends StatelessWidget {
     required this.count,
     required this.active,
     required this.onTap,
+    this.compact = false,
   });
   final String label;
   final int count;
   final bool active;
   final VoidCallback onTap;
+  final bool compact;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 8),
+    padding: EdgeInsets.only(right: compact ? 4 : 8),
     child: Material(
       color: active ? C.ink : Colors.transparent,
       shape: StadiumBorder(side: BorderSide(color: active ? C.ink : C.line)),
@@ -1716,9 +1938,14 @@ class FilterButton extends StatelessWidget {
         onTap: onTap,
         customBorder: const StadiumBorder(),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 2 : 14,
+            vertical: 9,
+          ),
           child: Text(
-            '$label  $count',
+            compact ? '$label\n$count' : '$label  $count',
+            textAlign: TextAlign.center,
+            maxLines: 2,
             style: TextStyle(
               color: active ? Colors.white : C.ink,
               fontSize: 12,
@@ -1729,6 +1956,80 @@ class FilterButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+class BookshelfGroup extends StatelessWidget {
+  const BookshelfGroup({
+    super.key,
+    required this.title,
+    required this.books,
+    required this.onBookTap,
+  });
+
+  final String title;
+  final List<BookRecord> books;
+  final ValueChanged<BookRecord> onBookTap;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(title, style: serif(19))),
+            Text('${books.length}冊', style: const TextStyle(color: C.muted)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var index = 0; index < books.length; index++) ...[
+          InkWell(
+            onTap: () => onBookTap(books[index]),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  BookCover(book: books[index], width: 44, height: 66),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          books[index].title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          groupingDetail(books[index]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: C.muted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  StatusBadge(status: books[index].status),
+                ],
+              ),
+            ),
+          ),
+          if (index != books.length - 1) const Divider(),
+        ],
+      ],
+    ),
+  );
+
+  String groupingDetail(BookRecord book) {
+    final parts = [
+      book.author,
+      book.publisher,
+    ].whereType<String>().where((value) => value.trim().isNotEmpty).toSet();
+    return parts.join(' / ');
+  }
 }
 
 class ShelfBook extends StatelessWidget {
@@ -1839,7 +2140,7 @@ class BookCover extends StatelessWidget {
         ),
         child: Image.network(
           imageUrl,
-          fit: BoxFit.cover,
+          fit: BoxFit.contain,
           filterQuality: FilterQuality.medium,
           errorBuilder: (_, _, _) =>
               _FallbackBookCover(book: book, width: width, height: height),
@@ -2585,11 +2886,6 @@ class _AddBookSheetState extends State<AddBookSheet> {
                         ),
                 ),
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'openBDとGoogle Booksから検索します',
-                style: TextStyle(color: C.muted, fontSize: 10),
-              ),
               const SizedBox(height: 14),
               Align(
                 alignment: Alignment.centerLeft,
@@ -2976,6 +3272,12 @@ class SettingsScreen extends StatelessWidget {
     required this.onExport,
     required this.exportDestination,
     required this.onExportDestinationChanged,
+    required this.exportTiming,
+    required this.onExportTimingChanged,
+    required this.googleDriveAccount,
+    required this.onConnectGoogleDrive,
+    required this.lastExportedAt,
+    required this.exporting,
     required this.weekStart,
     required this.onWeekStartChanged,
     required this.appTimeZone,
@@ -2986,6 +3288,12 @@ class SettingsScreen extends StatelessWidget {
   final Future<void> Function() onExport;
   final ExportDestination exportDestination;
   final ValueChanged<ExportDestination> onExportDestinationChanged;
+  final ExportTiming exportTiming;
+  final ValueChanged<ExportTiming> onExportTimingChanged;
+  final String? googleDriveAccount;
+  final Future<void> Function() onConnectGoogleDrive;
+  final DateTime? lastExportedAt;
+  final bool exporting;
   final WeekStart weekStart;
   final ValueChanged<WeekStart> onWeekStartChanged;
   final AppTimeZone appTimeZone;
@@ -3008,8 +3316,8 @@ class SettingsScreen extends StatelessWidget {
                     value: destination,
                     title: Text(destination.label),
                     subtitle: Text(switch (destination) {
-                      ExportDestination.googleDrive => '共有画面でGoogle Driveを選択',
-                      ExportDestination.files => 'iPhoneの「ファイル」に保存',
+                      ExportDestination.googleDrive => '専用フォルダへ直接保存',
+                      ExportDestination.files => 'iPhoneの共有画面からファイルに保存',
                       ExportDestination.chooseEveryTime => '書き出すたびに保存先を選択',
                     }),
                   ),
@@ -3020,6 +3328,42 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (value != null) onExportDestinationChanged(value);
+  }
+
+  Future<void> chooseExportTiming(BuildContext context) async {
+    final value = await showDialog<ExportTiming>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: Text('書き出しタイミング', style: serif(21)),
+        children: [
+          RadioGroup<ExportTiming>(
+            groupValue: exportTiming,
+            onChanged: (selected) => Navigator.pop(context, selected),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const RadioListTile<ExportTiming>(
+                  value: ExportTiming.manual,
+                  title: Text('手動'),
+                  subtitle: Text('「データを書き出す」を押したとき'),
+                ),
+                RadioListTile<ExportTiming>(
+                  value: ExportTiming.automatic,
+                  enabled: exportDestination == ExportDestination.googleDrive,
+                  title: const Text('自動'),
+                  subtitle: Text(
+                    exportDestination == ExportDestination.googleDrive
+                        ? '記録の更新後・アプリを再開したとき'
+                        : 'Google Driveを書き出し先に選ぶと使えます',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (value != null) onExportTimingChanged(value);
   }
 
   Future<void> chooseWeekStart(BuildContext context) async {
@@ -3159,14 +3503,41 @@ class SettingsScreen extends StatelessWidget {
                   title: 'データ',
                   onTap: (index) {
                     if (index == 0) chooseExportDestination(context);
-                    if (index == 1) onExport();
+                    if (index == 1) chooseExportTiming(context);
+                    if (exportDestination == ExportDestination.googleDrive) {
+                      if (index == 2) onConnectGoogleDrive();
+                      if (index == 3) onExport();
+                    } else if (index == 2) {
+                      onExport();
+                    }
                   },
                   items: [
                     (Icons.folder_outlined, '書き出し先', exportDestination.label),
                     (
+                      Icons.schedule_outlined,
+                      '書き出しタイミング',
+                      exportTiming == ExportTiming.automatic
+                          ? '自動（更新後・再開時）'
+                          : '手動',
+                    ),
+                    if (exportDestination == ExportDestination.googleDrive)
+                      (
+                        googleDriveAccount == null
+                            ? Icons.add_link
+                            : Icons.cloud_done_outlined,
+                        'Google Drive接続',
+                        googleDriveAccount ?? 'アカウントを接続',
+                      ),
+                    (
                       Icons.file_download_outlined,
                       'データを書き出す',
-                      '${exportDestination.label}へ・CSV／JSON',
+                      exporting
+                          ? '書き出し中…'
+                          : lastExportedAt == null
+                          ? '${exportDestination.label}へ・CSV／JSON'
+                          : '最終 ${lastExportedAt!.month}/${lastExportedAt!.day} '
+                                '${lastExportedAt!.hour.toString().padLeft(2, '0')}:'
+                                '${lastExportedAt!.minute.toString().padLeft(2, '0')}',
                     ),
                   ],
                 ),
