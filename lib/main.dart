@@ -3383,7 +3383,7 @@ class SettingsScreen extends StatelessWidget {
   void showAbout(BuildContext context) => showAboutDialog(
     context: context,
     applicationName: '本ごよみ',
-    applicationVersion: '0.4.0',
+    applicationVersion: '0.5.0',
     applicationLegalese: '読書記録はこの端末内に保存されます。',
     children: const [
       SizedBox(height: 8),
@@ -3485,7 +3485,7 @@ class SettingsScreen extends StatelessWidget {
                 SettingsGroup(
                   title: 'このアプリについて',
                   onTap: (_) => showAbout(context),
-                  items: const [(Icons.info_outline, '本ごよみ', 'バージョン 0.4.0')],
+                  items: const [(Icons.info_outline, '本ごよみ', 'バージョン 0.5.0')],
                 ),
               ],
             ),

@@ -187,6 +187,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('本ごよみ').last);
     await tester.pumpAndSettle();
-    expect(find.text('バージョン 0.4.0'), findsOneWidget);
+    expect(find.text('バージョン 0.5.0'), findsOneWidget);
   });
 }
