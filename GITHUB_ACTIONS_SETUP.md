@@ -79,6 +79,16 @@ gh secret list --repo hikuzawa/hongoyomi
 
 このプロジェクトは`FlutterGeneratedPluginSwiftPackage`（`ios/Runner.xcodeproj`の`XCLocalSwiftPackageReference`）経由でSPMを使っているため、この問題に必ず当たる。
 
+ただし**SPMの有無で方式を分けない**こと。FlutterのSPM対応は`enable-swift-package-manager`というフラグで、現行のstableでは既定で有効だが、`flutter config --no-enable-swift-package-manager`や環境変数`FLUTTER_SWIFT_PACKAGE_MANAGER`で切り替わる。既定で有効になる前に生成され、未移行のプロジェクトには`XCLocalSwiftPackageReference`が入っていない。
+
+xcconfig方式はSPMの有無に関係なく正しく動くので、常にこちらを使う。「SPMがあるときだけ」と条件付けると、フラグが変わった時点で落ちる。
+
+現在の状態を確認したいときは次で分かる。
+
+```shell
+grep XCLocalSwiftPackageReference ios/Runner.xcodeproj/project.pbxproj
+```
+
 代わりに、ワークフローが`ios/Flutter/Signing.xcconfig`を書き出す。
 
 ```
