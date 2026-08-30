@@ -1,1 +1,5 @@
 #include "Generated.xcconfig"
+
+// CIが署名設定を書き出す。手元には存在しないので、通常の開発では
+// これまでどおり自動署名のまま動く。
+#include? "Signing.xcconfig"

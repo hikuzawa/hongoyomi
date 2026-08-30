@@ -20,45 +20,79 @@ GitHub Actionsの実行時間はアカウント単位で計算され、**macOS�
 
 ## 必要なシークレット
 
-`Settings` → `Secrets and variables` → `Actions` → `New repository secret` から登録する。
+鍵は1Passwordの`release-secrets` Vaultに集約してある。`op`と`gh`を使えば、値を画面に出さずに登録できる。
 
-| 名前 | 内容 |
+```shell
+R=hikuzawa/hongoyomi
+op read "op://release-secrets/app-store-connect-api-key/private_key" | gh secret set APPSTORE_API_PRIVATE_KEY  --repo $R
+op read "op://release-secrets/app-store-connect-api-key/key_id"      | gh secret set APPSTORE_API_KEY_ID      --repo $R
+op read "op://release-secrets/app-store-connect-api-key/issuer_id"   | gh secret set APPSTORE_ISSUER_ID       --repo $R
+op read "op://release-secrets/ios-distribution-certificate/p12_base64" | gh secret set IOS_DIST_CERT_P12_BASE64 --repo $R
+op read "op://release-secrets/ios-distribution-certificate/password"   | gh secret set IOS_DIST_CERT_PASSWORD   --repo $R
+```
+
+登録できたかは値を出さずに確認できる。
+
+```shell
+gh secret list --repo hikuzawa/hongoyomi
+```
+
+| 名前 | 取得元 |
 |---|---|
-| `APPSTORE_ISSUER_ID` | App Store Connect APIキーのIssuer ID |
-| `APPSTORE_API_KEY_ID` | 同じくKey ID |
-| `APPSTORE_API_PRIVATE_KEY` | ダウンロードした`.p8`ファイルの中身をそのまま貼る |
-| `IOS_DIST_CERT_P12_BASE64` | 配布用証明書の`.p12`をBase64にした文字列 |
-| `IOS_DIST_CERT_PASSWORD` | その`.p12`に設定したパスワード |
-| `GOOGLE_BOOKS_API_KEY` | Google Books APIキー（Codemagicの環境グループ`hongoyomi`にあるものと同じ） |
+| `APPSTORE_ISSUER_ID` | `op://release-secrets/app-store-connect-api-key/issuer_id` |
+| `APPSTORE_API_KEY_ID` | `op://release-secrets/app-store-connect-api-key/key_id` |
+| `APPSTORE_API_PRIVATE_KEY` | `op://release-secrets/app-store-connect-api-key/private_key` |
+| `IOS_DIST_CERT_P12_BASE64` | `op://release-secrets/ios-distribution-certificate/p12_base64`（変換済み） |
+| `IOS_DIST_CERT_PASSWORD` | `op://release-secrets/ios-distribution-certificate/password` |
+| `GOOGLE_BOOKS_API_KEY` | 未登録。下の「Google Books APIキー」を参照 |
 
 プロビジョニングプロファイルはシークレットにしない。App Store Connect APIキーを使ってビルドのたびに取得するので、期限切れで固まることがない。
 
-### App Store Connect APIキーの作り方
+## App Store Connect APIキーは用途で2本ある
 
-1. [App Store Connect](https://appstoreconnect.apple.com/) → `ユーザとアクセス` → `統合` → `App Store Connect API`
-2. `チームキー` タブで `+` を押し、アクセス権に `App Manager` を選んでキーを作る
-3. 表示された **Issuer ID** を `APPSTORE_ISSUER_ID` に、**キーID** を `APPSTORE_API_KEY_ID` に登録する
-4. `APIキーをダウンロード` で `AuthKey_XXXXXXXXXX.p8` を保存する（**再ダウンロードできない**）
-5. `.p8` をテキストエディタで開き、`-----BEGIN PRIVATE KEY-----` から `-----END PRIVATE KEY-----` までを丸ごと `APPSTORE_API_PRIVATE_KEY` に貼る
+**交換できない。** 用途を取り違えると、本番のエンドポイントを叩くまで気づけない。
 
-### 配布証明書の書き出し方
+| 用途 | キーID | 使う場所 |
+|---|---|---|
+| ビルド・配信 | `RQCLN4L44P` | このリポジトリのワークフロー |
+| 売上・インストール数（Finance権限） | `B45992L675` | 未登録。数字を取るときに別途必要 |
 
-Xcodeで署名済みのMacがある場合。
+ビルド用キーで売上レポートを叩くと403になる。`/v1/apps` はどちらのキーでも200を返すため、疎通確認だけでは判別できない。
 
-1. `キーチェーンアクセス` を開き、`Apple Distribution: ...` の証明書を秘密鍵ごと選ぶ
-2. 右クリック → `2項目を書き出す` → フォーマット `個人情報交換 (.p12)` で保存し、パスワードを付ける
-3. そのパスワードを `IOS_DIST_CERT_PASSWORD` に登録する
-4. `.p12` をBase64にして `IOS_DIST_CERT_P12_BASE64` に登録する
+公開後の数字を取る用事ができたら、Finance側のキーを別のシークレット名（例：`APPSTORE_FINANCE_*`）で登録すること。ビルド用を流用しない。
 
-```shell
-base64 -i Certificates.p12 | pbcopy
+キーIDとIssuer IDは識別子であって秘密ではない。秘密なのは`.p8`の中身だけ。
+
+## Google Books APIキー
+
+現在の値の出どころはCodemagicの環境グループ`hongoyomi`。Codemagicの`Environment variables`で該当グループを開いて取り出す。secureとして登録されていて読み出せない場合は、Google Cloud Consoleで作り直す。
+
+- Google Cloud Console → `APIとサービス` → `認証情報`
+- Drive連携で使うOAuthクライアントと同じプロジェクトにある
+- 作り直す場合は、`Books API`のみに用途を絞り、iOSアプリのバンドルID`com.hikuzawa.hongoyomi`で制限をかける（アプリは`X-Ios-Bundle-Identifier`ヘッダーを送っている）
+
+このキーは**必須ではない**。未設定でもGoogle Books検索は動く（未認証リクエストになり、レート制限が厳しくなる）。
+
+## 署名の渡し方
+
+署名設定は`xcodebuild`のコマンドライン引数では渡さない。引数で渡すとアプリ本体だけでなく依存のSwift Packageにも適用され、パッケージ側が「プロビジョニングプロファイルに対応していない」と言って落ちる。
+
+このプロジェクトは`FlutterGeneratedPluginSwiftPackage`（`ios/Runner.xcodeproj`の`XCLocalSwiftPackageReference`）経由でSPMを使っているため、この問題に必ず当たる。
+
+代わりに、ワークフローが`ios/Flutter/Signing.xcconfig`を書き出す。
+
+```
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM = <プロファイルから読む>
+PROVISIONING_PROFILE_SPECIFIER = <プロファイルから読む>
+CODE_SIGN_IDENTITY = Apple Distribution
 ```
 
-Windowsの場合はPowerShellで次のようにする。
+`ios/Flutter/Release.xcconfig`が`#include?`（任意インクルード）で読む。
 
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("Certificates.p12")) | Set-Clipboard
-```
+- xcconfigはRunnerターゲットにだけ効くので、Swift Packageは巻き込まない
+- Release構成にしか効かないので、手元でXcodeを開いたときの挙動は変わらない
+- `Signing.xcconfig`は`ios/.gitignore`に入れてあり、リポジトリには入らない
 
 ## ビルド番号について
 

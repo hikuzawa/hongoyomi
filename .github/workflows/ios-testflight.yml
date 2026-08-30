@@ -35,12 +35,14 @@ jobs:
 
       - name: バージョンとビルド番号を決める
         id: version
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           # 版数はpubspec.yamlを唯一の出どころにする。
           BUILD_NAME=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
-          BUILD_NUMBER='${{ inputs.build_number }}'
-          if [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER='${{ github.run_number }}'; fi
+          BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
           echo "build_name=$BUILD_NAME" >>"$GITHUB_OUTPUT"
           echo "build_number=$BUILD_NUMBER" >>"$GITHUB_OUTPUT"
           echo "$BUILD_NAME ($BUILD_NUMBER) を作ります。" >>"$GITHUB_STEP_SUMMARY"
@@ -63,7 +65,7 @@ jobs:
           api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
           api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
 
-      - name: プロファイルからチーム名と署名情報を読む
+      - name: プロファイルからチームIDと署名情報を読む
         id: profile
         run: |
           set -euo pipefail
@@ -80,28 +82,34 @@ jobs:
           echo "profile_name=$PROFILE_NAME" >>"$GITHUB_OUTPUT"
           echo "チーム $TEAM_ID / プロファイル「$PROFILE_NAME」で署名します。" >>"$GITHUB_STEP_SUMMARY"
 
-      - name: Flutter側をビルドする（署名はxcodebuildに任せる）
-        run: |
-          flutter build ios --release --no-codesign \
-            --build-name='${{ steps.version.outputs.build_name }}' \
-            --build-number='${{ steps.version.outputs.build_number }}' \
-            --dart-define=GOOGLE_BOOKS_API_KEY='${{ secrets.GOOGLE_BOOKS_API_KEY }}'
-
-      - name: アーカイブする
+      - name: 署名設定をxcconfigに書く
+        env:
+          TEAM_ID: ${{ steps.profile.outputs.team_id }}
+          PROFILE_NAME: ${{ steps.profile.outputs.profile_name }}
         run: |
           set -euo pipefail
-          # プロジェクトは自動署名のままなので、CIでは手動署名を明示的に上書きする。
-          xcodebuild archive \
-            -workspace ios/Runner.xcworkspace \
-            -scheme Runner \
-            -configuration Release \
-            -archivePath build/Runner.xcarchive \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM='${{ steps.profile.outputs.team_id }}' \
-            PROVISIONING_PROFILE_SPECIFIER='${{ steps.profile.outputs.profile_name }}' \
-            CODE_SIGN_IDENTITY='Apple Distribution'
+          # xcodebuildのコマンドライン引数で署名設定を渡すと、アプリ本体だけでなく
+          # 依存のSwift Packageにも適用され、パッケージ側が
+          # 「プロビジョニングプロファイルに対応していない」と言って落ちる。
+          # このプロジェクトはFlutterGeneratedPluginSwiftPackage経由でSPMを使うため、
+          # 署名はRunnerターゲットにだけ効くxcconfigに書く。
+          # Release.xcconfigが #include? で読む。Release構成にしか効かないので、
+          # 手元の開発時の挙動は変わらない。
+          cat >ios/Flutter/Signing.xcconfig <<CONF
+          CODE_SIGN_STYLE = Manual
+          DEVELOPMENT_TEAM = $TEAM_ID
+          PROVISIONING_PROFILE_SPECIFIER = $PROFILE_NAME
+          CODE_SIGN_IDENTITY = Apple Distribution
+          CONF
+          cat ios/Flutter/Signing.xcconfig
 
-      - name: IPAを書き出す
+      - name: IPAをビルドする
+        env:
+          TEAM_ID: ${{ steps.profile.outputs.team_id }}
+          PROFILE_NAME: ${{ steps.profile.outputs.profile_name }}
+          BUILD_NAME: ${{ steps.version.outputs.build_name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
         run: |
           set -euo pipefail
           cat >/tmp/ExportOptions.plist <<PLIST
@@ -111,27 +119,29 @@ jobs:
           <dict>
             <key>method</key><string>app-store-connect</string>
             <key>signingStyle</key><string>manual</string>
-            <key>teamID</key><string>${{ steps.profile.outputs.team_id }}</string>
+            <key>teamID</key><string>$TEAM_ID</string>
             <key>uploadSymbols</key><true/>
             <key>testFlightInternalTestingOnly</key><true/>
             <key>provisioningProfiles</key>
             <dict>
               <key>${{ env.BUNDLE_ID }}</key>
-              <string>${{ steps.profile.outputs.profile_name }}</string>
+              <string>$PROFILE_NAME</string>
             </dict>
           </dict>
           </plist>
           PLIST
-          xcodebuild -exportArchive \
-            -archivePath build/Runner.xcarchive \
-            -exportPath build/ipa \
-            -exportOptionsPlist /tmp/ExportOptions.plist
+          # 署名はxcconfig側で決まるので、ここでは署名設定を一切渡さない。
+          flutter build ipa --release \
+            --build-name="$BUILD_NAME" \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=GOOGLE_BOOKS_API_KEY="$GOOGLE_BOOKS_API_KEY" \
+            --export-options-plist=/tmp/ExportOptions.plist
 
       - name: IPAの場所を確かめる
         id: ipa
         run: |
           set -euo pipefail
-          IPA=$(find build/ipa -name '*.ipa' | head -1)
+          IPA=$(find build/ios/ipa -name '*.ipa' | head -1)
           if [ -z "$IPA" ]; then
             echo "IPAが生成されませんでした。" >&2
             exit 1
@@ -151,8 +161,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-build-${{ steps.version.outputs.build_number }}
-          path: |
-            build/ipa/*.ipa
-            build/Runner.xcarchive/Info.plist
+          path: build/ios/ipa/*.ipa
           if-no-files-found: ignore
           retention-days: 7

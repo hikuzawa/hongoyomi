@@ -32,3 +32,6 @@ Runner/GeneratedPluginRegistrant.*
 !default.mode2v3
 !default.pbxuser
 !default.perspectivev3
+
+# CIが生成する署名設定。値がリポジトリに入らないようにする。
+Flutter/Signing.xcconfig
