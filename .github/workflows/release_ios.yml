@@ -1,0 +1,318 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'ビルド番号（空ならワークフロー実行番号を使用）'
+        required: false
+        type: string
+      widget_mode:
+        description: 'WidgetKit 同梱モード（auto: プロファイル準備済みなら同梱）'
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - required
+          - disabled
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+env:
+  BUNDLE_ID: com.hikuzawa.hongoyomi
+  WIDGET_BUNDLE_ID: com.hikuzawa.hongoyomi.HongoyomiWidget
+  APP_GROUP_ID: group.com.hikuzawa.hongoyomi
+  FLUTTER_VERSION: 3.44.9
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+
+    steps:
+      - name: Secrets がそろっているか確認
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "${APPSTORE_API_KEY_ID:-}" ] && missing="$missing APPSTORE_API_KEY_ID"
+          [ -z "${APPSTORE_ISSUER_ID:-}" ] && missing="$missing APPSTORE_ISSUER_ID"
+          [ -z "${APPSTORE_API_PRIVATE_KEY:-}" ] && missing="$missing APPSTORE_API_PRIVATE_KEY"
+          [ -z "${IOS_DIST_CERT_P12_BASE64:-}" ] && missing="$missing IOS_DIST_CERT_P12_BASE64"
+          [ -z "${IOS_DIST_CERT_PASSWORD:-}" ] && missing="$missing IOS_DIST_CERT_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::次のSecretsが未登録です:$missing"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - uses: actions/checkout@v4
+
+      - name: APIキーの疎通確認
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --timeout 30 --retries 5 pyjwt cryptography
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import base64, os, sys, time, urllib.error, urllib.request, jwt
+
+          raw = os.environ["APPSTORE_API_PRIVATE_KEY"].strip().replace("\\n", "\n")
+          if "BEGIN PRIVATE KEY" not in raw:
+              decoded = base64.b64decode(raw).decode("utf-8").strip()
+              if "BEGIN PRIVATE KEY" in decoded:
+                  raw = decoded
+          if not raw.endswith("\n"):
+              raw += "\n"
+
+          for attempt in range(1, 5):
+              try:
+                  now = int(time.time())
+                  token = jwt.encode(
+                      {
+                          "iss": os.environ["APPSTORE_ISSUER_ID"],
+                          "iat": now,
+                          "exp": now + 600,
+                          "aud": "appstoreconnect-v1",
+                      },
+                      raw,
+                      algorithm="ES256",
+                      headers={"kid": os.environ["APPSTORE_API_KEY_ID"], "typ": "JWT"},
+                  )
+                  req = urllib.request.Request(
+                      "https://api.appstoreconnect.apple.com/v1/apps?limit=1",
+                      headers={"Authorization": "Bearer " + token},
+                  )
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      print("App Store Connect auth OK")
+                      sys.exit(0)
+              except urllib.error.HTTPError as e:
+                  sys.exit(f"ASC HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}")
+              except Exception as e:
+                  print(f"Retry {attempt}/4: {e}", flush=True)
+                  time.sleep(attempt * 3)
+          sys.exit("ASC connectivity check failed after retries")
+          PY
+
+      - name: Xcode を選ぶ
+        run: |
+          set -euo pipefail
+          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "${NEWEST:-}" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 依存パッケージを取得
+        run: flutter pub get
+
+      - name: 解析とテスト
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: バージョンとビルド番号を決める
+        id: version
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          BUILD_NAME=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
+          echo "build_name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "BUILD_NAME=$BUILD_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          printf '### ビルド対象\n- バージョン: `%s (%s)`\n' "$BUILD_NAME" "$BUILD_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 配布証明書をキーチェーンに入れる
+        env:
+          CERT_P12: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/build.keychain"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+
+          OPENSSL=""
+          for cand in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl "$(brew --prefix openssl@3 2>/dev/null || true)/bin/openssl"; do
+            if [ -x "$cand" ]; then OPENSSL="$cand"; break; fi
+          done
+          [ -n "$OPENSSL" ] || OPENSSL=$(command -v openssl)
+
+          if "$OPENSSL" pkcs12 -in "$RUNNER_TEMP/cert.p12" \
+              -passin env:CERT_PASSWORD -nodes -out "$RUNNER_TEMP/cert.pem" 2>/dev/null \
+             && "$OPENSSL" pkcs12 -export -in "$RUNNER_TEMP/cert.pem" \
+              -out "$RUNNER_TEMP/cert_sha1.p12" -passout env:CERT_PASSWORD \
+              -macalg sha1 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -legacy 2>/dev/null; then
+            IMPORT_P12="$RUNNER_TEMP/cert_sha1.p12"
+          else
+            echo "OpenSSL -legacy re-wrap skipped; importing original .p12 directly"
+            IMPORT_P12="$RUNNER_TEMP/cert.p12"
+          fi
+
+          security import "$IMPORT_P12" -k "$KEYCHAIN" \
+            -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem" "$RUNNER_TEMP/cert_sha1.p12"
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain
+          security default-keychain -s "$KEYCHAIN"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: プロビジョニングプロファイルを取得
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          WIDGET_MODE: ${{ inputs.widget_mode }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" tool/fetch_profiles.py
+
+      - name: 署名xcconfigとExportOptionsを書く
+        run: |
+          set -euo pipefail
+          # 署名はRunnerターゲットのみに効くxcconfigへ書き、Swift Packageには適用しない。
+          cat > ios/Flutter/Signing.xcconfig <<CONF
+          CODE_SIGN_STYLE = Manual
+          DEVELOPMENT_TEAM = ${TEAM_ID}
+          PROVISIONING_PROFILE_SPECIFIER = ${PROFILE_NAME}
+          CODE_SIGN_IDENTITY = Apple Distribution
+          CONF
+
+          WIDGET_ENTRY=""
+          if [ "${INCLUDE_WIDGET}" = "true" ]; then
+            WIDGET_ENTRY="    <key>${WIDGET_BUNDLE_ID}</key>
+              <string>${WIDGET_PROFILE_NAME}</string>"
+          fi
+
+          cat > ios/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+          ${WIDGET_ENTRY}
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Flutter iOS Release をビルド
+        env:
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+        run: |
+          set -euo pipefail
+          DEFINES=""
+          if [ -n "${GOOGLE_BOOKS_API_KEY:-}" ]; then
+            DEFINES="--dart-define=GOOGLE_BOOKS_API_KEY=${GOOGLE_BOOKS_API_KEY}"
+          fi
+          flutter build ios --release --no-codesign \
+            --build-name="$BUILD_NAME" \
+            --build-number="$BUILD_NUMBER" \
+            $DEFINES
+
+      - name: WidgetKit ターゲットを Xcode プロジェクトへ適用
+        if: env.INCLUDE_WIDGET == 'true'
+        run: |
+          set -euo pipefail
+          ruby -e "require 'xcodeproj'" 2>/dev/null || gem install --no-document xcodeproj
+          ruby tool/add_widget_target.rb
+
+      - name: アーカイブを作る
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
+            -archivePath "$RUNNER_TEMP/Runner.xcarchive" archive
+
+      - name: IPA を書き出す
+        run: |
+          set -euo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -exportPath build/ios/ipa
+          ls -la build/ios/ipa
+
+      - name: TestFlight へアップロード
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/private_keys
+          KEY_PATH="$HOME/private_keys/AuthKey_${APPSTORE_API_KEY_ID}.p8"
+          KEY_PATH="$KEY_PATH" python3 - <<'PY'
+          import base64, os
+          raw = os.environ["APPSTORE_API_PRIVATE_KEY"].strip().replace("\\n", "\n")
+          if "BEGIN PRIVATE KEY" not in raw:
+              decoded = base64.b64decode(raw).decode("utf-8").strip()
+              if "BEGIN PRIVATE KEY" in decoded:
+                  raw = decoded
+          if not raw.endswith("\n"):
+              raw += "\n"
+          with open(os.environ["KEY_PATH"], "w", encoding="utf-8") as f:
+              f.write(raw)
+          PY
+          chmod 600 "$KEY_PATH"
+
+          IPA="$(ls build/ios/ipa/*.ipa | head -1)"
+          echo "アップロード: $IPA"
+          xcrun altool --upload-app --type ios --file "$IPA" \
+            --apiKey "$APPSTORE_API_KEY_ID" --apiIssuer "$APPSTORE_ISSUER_ID"
+
+      - name: 後片づけ
+        if: always()
+        run: |
+          rm -rf ~/private_keys
+          security delete-keychain "$RUNNER_TEMP/build.keychain" || true
+
+      - name: IPA を保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hongoyomi-ios-${{ steps.version.outputs.build_number }}
+          path: build/ios/ipa/*.ipa
+          if-no-files-found: ignore
+          retention-days: 14
