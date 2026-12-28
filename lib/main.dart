@@ -14,6 +14,7 @@ import 'screens/calendar_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/book_catalog.dart';
+import 'services/deep_link_parser.dart';
 import 'services/export_service.dart';
 import 'services/hon_no_ura_service.dart';
 import 'theme/app_theme.dart';
@@ -41,6 +42,7 @@ class ReadingLogApp extends StatelessWidget {
     this.honNoUraCatalog,
     this.onOpenUrl,
     this.onPickCsvContent,
+    this.initialDeepLink,
   });
 
   final ReadingRepository? repository;
@@ -48,6 +50,7 @@ class ReadingLogApp extends StatelessWidget {
   final HonNoUraCatalog? honNoUraCatalog;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
+  final Uri? initialDeepLink;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -60,6 +63,7 @@ class ReadingLogApp extends StatelessWidget {
       honNoUraCatalog: honNoUraCatalog,
       onOpenUrl: onOpenUrl,
       onPickCsvContent: onPickCsvContent,
+      initialDeepLink: initialDeepLink,
     ),
   );
 }
@@ -249,6 +253,7 @@ class AppShell extends StatefulWidget {
     this.honNoUraCatalog,
     this.onOpenUrl,
     this.onPickCsvContent,
+    this.initialDeepLink,
   });
 
   final ReadingRepository? repository;
@@ -256,12 +261,13 @@ class AppShell extends StatefulWidget {
   final HonNoUraCatalog? honNoUraCatalog;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
+  final Uri? initialDeepLink;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ReadingRepository repository;
   late final BookCatalog catalog;
   late final HonNoUraCatalog honNoUraCatalog;
@@ -295,12 +301,44 @@ class _AppShellState extends State<AppShell> {
       orElse: () => AppTimeZone.asiaTokyo,
     );
     showHonNoUraLinks = preferences['show_hon_no_ura_links'] as bool? ?? true;
+    WidgetsBinding.instance.addObserver(this);
     _backfillMissingCovers();
     if (widget.honNoUraCatalog != null) {
       honNoUraCatalog.refresh().then((_) {
         if (mounted) setState(() {});
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final uri =
+          widget.initialDeepLink ??
+          Uri.tryParse(
+            WidgetsBinding.instance.platformDispatcher.defaultRouteName,
+          );
+      if (uri != null) _handleIncomingUri(uri);
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    return _handleIncomingUri(routeInformation.uri);
+  }
+
+  bool _handleIncomingUri(Uri uri) {
+    final parsed = parseHongoyomiAddUri(uri);
+    if (parsed == null) return false;
+    _addBookRecord(parsed);
+    setState(() {
+      shelfFilter = parsed.status;
+      selected = 1;
+    });
+    return true;
   }
 
   Future<void> _backfillMissingCovers() async {
@@ -368,10 +406,16 @@ class _AppShellState extends State<AppShell> {
 
   AddBookOutcome _addBookRecord(BookRecord book, {bool showFeedback = true}) {
     final isbn = normalizeIsbn(book.isbn);
-    final duplicate = isbn == null
-        ? null
-        : books.cast<BookRecord?>().firstWhere(
+    final duplicate = isbn != null
+        ? books.cast<BookRecord?>().firstWhere(
             (item) => normalizeIsbn(item?.isbn) == isbn,
+            orElse: () => null,
+          )
+        : books.cast<BookRecord?>().firstWhere(
+            (item) =>
+                item != null &&
+                normalizeBookKey(item.title) == normalizeBookKey(book.title) &&
+                normalizeBookKey(item.author) == normalizeBookKey(book.author),
             orElse: () => null,
           );
     if (duplicate != null) {
