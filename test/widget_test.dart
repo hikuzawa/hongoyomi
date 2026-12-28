@@ -272,6 +272,10 @@ void main() {
     await tester.tap(find.text('CSVバックアップから復元'));
     await tester.pumpAndSettle();
     expect(find.textContaining('新規1冊'), findsOneWidget);
+    ScaffoldMessenger.of(
+      tester.element(find.byType(NavigationBar)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('書き出し先'));
     await tester.pumpAndSettle();
