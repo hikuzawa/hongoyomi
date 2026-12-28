@@ -107,15 +107,18 @@ class Panel extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: padding,
-    decoration: BoxDecoration(
-      color: C.surface,
-      border: Border.all(color: C.line),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final palette = HongoyomiPaperColors.of(context);
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border.all(color: palette.line),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: child,
+    );
+  }
 }
 
 class SheetHandle extends StatelessWidget {
@@ -569,39 +572,42 @@ class SettingsGroup extends StatelessWidget {
   final List<SettingsGroupItem> items;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(left: 2, bottom: 8),
-        child: Text(
-          title,
-          style: const TextStyle(
-            color: C.muted,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: .6,
+  Widget build(BuildContext context) {
+    final palette = HongoyomiPaperColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 8),
+          child: Text(
+            title,
+            style: const TextStyle(
+              color: C.muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: .6,
+            ),
           ),
         ),
-      ),
-      Container(
-        decoration: BoxDecoration(
-          color: C.surface,
-          border: Border.all(color: C.line),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const Divider(height: 1),
-              _SettingsRowTile(item: items[i]),
+        Container(
+          decoration: BoxDecoration(
+            color: palette.surface,
+            border: Border.all(color: palette.line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                _SettingsRowTile(item: items[i]),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _SettingsRowTile extends StatelessWidget {

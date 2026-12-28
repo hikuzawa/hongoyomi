@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -12,15 +13,20 @@ import 'screens/book_detail_sheet.dart';
 import 'screens/bookshelf_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/plus_sheet.dart';
 import 'screens/settings_screen.dart';
+import 'screens/widget_guide_sheet.dart';
+import 'screens/yearly_summary_sheet.dart';
 import 'services/book_catalog.dart';
 import 'services/deep_link_parser.dart';
 import 'services/export_service.dart';
 import 'services/hon_no_ura_service.dart';
+import 'services/plus_controller.dart';
+import 'services/widget_sync_service.dart';
 import 'theme/app_theme.dart';
 import 'widgets/library_widgets.dart';
 
-export 'theme/app_theme.dart' show C, ReadingStatusX, serif;
+export 'theme/app_theme.dart' show AppPaperTheme, C, ReadingStatusX, serif;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,40 +36,107 @@ Future<void> main() async {
       repository: repository,
       catalog: HttpBookCatalog(),
       honNoUraCatalog: DefaultHonNoUraCatalog(),
+      enableStoreListener: true,
     ),
   );
 }
 
-class ReadingLogApp extends StatelessWidget {
+class ReadingLogApp extends StatefulWidget {
   const ReadingLogApp({
     super.key,
     this.repository,
     this.catalog,
     this.honNoUraCatalog,
+    this.plusController,
+    this.enableStoreListener = false,
     this.onOpenUrl,
     this.onPickCsvContent,
+    this.onShareSummaryBytes,
     this.initialDeepLink,
   });
 
   final ReadingRepository? repository;
   final BookCatalog? catalog;
   final HonNoUraCatalog? honNoUraCatalog;
+  final PlusController? plusController;
+  final bool enableStoreListener;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
+  final Future<void> Function(Uint8List bytes, int year)? onShareSummaryBytes;
   final Uri? initialDeepLink;
+
+  @override
+  State<ReadingLogApp> createState() => _ReadingLogAppState();
+}
+
+class _ReadingLogAppState extends State<ReadingLogApp> {
+  late final ReadingRepository _repository;
+  late final PlusController _plusController;
+  late final bool _ownsPlusController;
+  late AppPaperTheme _paperTheme;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository = widget.repository ?? MemoryReadingRepository(demoBooks());
+    _ownsPlusController = widget.plusController == null;
+    _plusController =
+        widget.plusController ??
+        PlusController(
+          repository: _repository,
+          enableStoreListener: widget.enableStoreListener,
+        );
+    final savedThemeName = _repository.loadPreferences()['paper_theme'];
+    final loadedTheme = AppPaperTheme.values.firstWhere(
+      (t) => t.name == savedThemeName,
+      orElse: () => AppPaperTheme.washi,
+    );
+    _paperTheme = loadedTheme.isPlusOnly && !_plusController.isPlus
+        ? AppPaperTheme.washi
+        : loadedTheme;
+    _plusController.addListener(_onPlusChanged);
+    _plusController.init();
+  }
+
+  void _onPlusChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_paperTheme.isPlusOnly && !_plusController.isPlus) {
+        _paperTheme = AppPaperTheme.washi;
+      }
+    });
+  }
+
+  Future<void> _setPaperTheme(AppPaperTheme next) async {
+    await _repository.savePreference('paper_theme', next.name);
+    if (mounted) setState(() => _paperTheme = next);
+  }
+
+  @override
+  void dispose() {
+    _plusController.removeListener(_onPlusChanged);
+    if (_ownsPlusController) {
+      _plusController.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: '本ごよみ — 読書記録',
     debugShowCheckedModeBanner: false,
-    theme: buildHongoyomiTheme(),
+    theme: buildHongoyomiTheme(paperTheme: _paperTheme),
     home: AppShell(
-      repository: repository,
-      catalog: catalog,
-      honNoUraCatalog: honNoUraCatalog,
-      onOpenUrl: onOpenUrl,
-      onPickCsvContent: onPickCsvContent,
-      initialDeepLink: initialDeepLink,
+      repository: _repository,
+      catalog: widget.catalog,
+      honNoUraCatalog: widget.honNoUraCatalog,
+      plusController: _plusController,
+      paperTheme: _paperTheme,
+      onPaperThemeChanged: _setPaperTheme,
+      onOpenUrl: widget.onOpenUrl,
+      onPickCsvContent: widget.onPickCsvContent,
+      onShareSummaryBytes: widget.onShareSummaryBytes,
+      initialDeepLink: widget.initialDeepLink,
     ),
   );
 }
@@ -251,16 +324,24 @@ class AppShell extends StatefulWidget {
     this.repository,
     this.catalog,
     this.honNoUraCatalog,
+    this.plusController,
+    this.paperTheme = AppPaperTheme.washi,
+    this.onPaperThemeChanged,
     this.onOpenUrl,
     this.onPickCsvContent,
+    this.onShareSummaryBytes,
     this.initialDeepLink,
   });
 
   final ReadingRepository? repository;
   final BookCatalog? catalog;
   final HonNoUraCatalog? honNoUraCatalog;
+  final PlusController? plusController;
+  final AppPaperTheme paperTheme;
+  final Future<void> Function(AppPaperTheme theme)? onPaperThemeChanged;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
+  final Future<void> Function(Uint8List bytes, int year)? onShareSummaryBytes;
   final Uri? initialDeepLink;
 
   @override
@@ -271,6 +352,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ReadingRepository repository;
   late final BookCatalog catalog;
   late final HonNoUraCatalog honNoUraCatalog;
+  late final PlusController plusController;
+  late final bool _ownsPlusController;
   late List<BookRecord> books;
   final exportService = const ExportService();
   int selected = 0;
@@ -286,6 +369,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     repository = widget.repository ?? MemoryReadingRepository(demoBooks());
     catalog = widget.catalog ?? MemoryBookCatalog(demoSearchCatalog());
     honNoUraCatalog = widget.honNoUraCatalog ?? DefaultHonNoUraCatalog();
+    _ownsPlusController = widget.plusController == null;
+    plusController =
+        widget.plusController ??
+        PlusController(repository: repository, enableStoreListener: false);
     books = repository.loadBooks();
     final preferences = repository.loadPreferences();
     exportDestination = ExportDestination.values.firstWhere(
@@ -302,6 +389,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
     showHonNoUraLinks = preferences['show_hon_no_ura_links'] as bool? ?? true;
     WidgetsBinding.instance.addObserver(this);
+    WidgetSyncService.sync(books);
     _backfillMissingCovers();
     if (widget.honNoUraCatalog != null) {
       honNoUraCatalog.refresh().then((_) {
@@ -322,6 +410,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_ownsPlusController) {
+      plusController.dispose();
+    }
     super.dispose();
   }
 
@@ -434,6 +525,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     repository.saveBook(book);
     setState(() => books.insert(0, book));
+    WidgetSyncService.sync(books);
     if (showFeedback) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('「${book.title}」を${book.status.label}で追加しました')),
@@ -447,6 +539,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final previousStart = book.currentStartedAt;
     setState(() => book.finishReading(DateTime.now()));
     repository.saveBook(book);
+    WidgetSyncService.sync(books);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('「${book.title}」を読了にしました'),
@@ -456,6 +549,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onPressed: () {
             setState(() => book.undoLastFinish(previousStatus, previousStart));
             repository.saveBook(book);
+            WidgetSyncService.sync(books);
           },
         ),
       ),
@@ -498,10 +592,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onChanged: () {
         repository.saveBook(book);
         setState(() {});
+        WidgetSyncService.sync(books);
       },
       onDelete: () {
         repository.deleteBook(book.id);
         setState(() => books.removeWhere((item) => item.id == book.id));
+        WidgetSyncService.sync(books);
       },
     ),
   );
@@ -568,6 +664,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       setState(() => books = result.books);
+      WidgetSyncService.sync(books);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -688,6 +785,111 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  void openPlusSheet() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 720),
+    builder: (_) => PlusSheet(controller: plusController),
+  );
+
+  void openYearlySummarySheet({int? year}) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 720),
+    builder: (_) => YearlySummarySheet(
+      books: books,
+      initialYear: year ?? DateTime.now().year,
+      plusController: plusController,
+      onOpenPlus: openPlusSheet,
+      onShareImageBytes: widget.onShareSummaryBytes,
+    ),
+  );
+
+  void openWidgetGuideSheet() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 720),
+    builder: (_) => WidgetGuideSheet(books: books),
+  );
+
+  Future<void> choosePaperTheme() async {
+    final value = await showDialog<AppPaperTheme>(
+      context: context,
+      builder: (dialogContext) {
+        final palette = HongoyomiPaperColors.of(dialogContext);
+        return SimpleDialog(
+          backgroundColor: palette.surface,
+          title: Text('紙の質感テーマ', style: serif(20)),
+          children: [
+            RadioGroup<AppPaperTheme>(
+              groupValue: widget.paperTheme,
+              onChanged: (selected) => Navigator.pop(dialogContext, selected),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final item in AppPaperTheme.values)
+                    RadioListTile<AppPaperTheme>(
+                      value: item,
+                      title: Row(
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              color: HongoyomiPaperColors.fromTheme(item).paper,
+                              border: Border.all(
+                                color: HongoyomiPaperColors.fromTheme(
+                                  item,
+                                ).line,
+                              ),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text(item.label)),
+                          if (item.isPlusOnly && !plusController.isPlus) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.forestSoft,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'Plus',
+                                style: TextStyle(
+                                  color: C.forest,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Text(item.description),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (value == null || !mounted) return;
+    if (value.isPlusOnly && !plusController.isPlus) {
+      openPlusSheet();
+      return;
+    }
+    await widget.onPaperThemeChanged?.call(value);
+  }
+
   void toggleHonNoUraLinks(bool enabled) {
     repository.savePreference('show_hon_no_ura_links', enabled);
     setState(() => showHonNoUraLinks = enabled);
@@ -725,6 +927,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           books: books,
           onBookTap: openBook,
           weekStartMonday: weekStart == WeekStart.monday,
+          onOpenYearlySummary: openYearlySummarySheet,
         ),
         SettingsScreen(
           books: books,
@@ -739,6 +942,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           showHonNoUraLinks: showHonNoUraLinks,
           onToggleHonNoUraLinks: toggleHonNoUraLinks,
           onOpenUrl: _openUrl,
+          plusController: plusController,
+          paperTheme: widget.paperTheme,
+          onOpenPlus: openPlusSheet,
+          onChoosePaperTheme: choosePaperTheme,
+          onOpenYearlySummary: openYearlySummarySheet,
+          onOpenWidgetGuide: openWidgetGuideSheet,
         ),
       ];
 
@@ -777,14 +986,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ),
               ),
         bottomNavigationBar: DecoratedBox(
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: C.line)),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: HongoyomiPaperColors.of(context).line),
+            ),
           ),
           child: NavigationBar(
             height: 70,
             elevation: 0,
-            backgroundColor: C.surface,
-            indicatorColor: C.forestSoft,
+            backgroundColor: HongoyomiPaperColors.of(context).surface,
+            indicatorColor: HongoyomiPaperColors.of(context).forestSoft,
             selectedIndex: selected,
             onDestinationSelected: (v) => setState(() => selected = v),
             destinations: const [

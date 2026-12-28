@@ -12,11 +12,13 @@ class CalendarScreen extends StatefulWidget {
     required this.books,
     required this.onBookTap,
     required this.weekStartMonday,
+    this.onOpenYearlySummary,
   });
 
   final List<BookRecord> books;
   final ValueChanged<BookRecord> onBookTap;
   final bool weekStartMonday;
+  final VoidCallback? onOpenYearlySummary;
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
@@ -249,44 +251,87 @@ class _CalendarScreenState extends State<CalendarScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
-          child: Row(
-            children: [
-              _NavChevronButton(
-                tooltip: '前の年',
-                icon: Icons.chevron_left,
-                onTap: () => changeYear(-1),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${selectedMonth.year}年',
-                style: serif(19, weight: FontWeight.w600),
-              ),
-              const SizedBox(width: 8),
-              _NavChevronButton(
-                tooltip: '次の年',
-                icon: Icons.chevron_right,
-                onTap: () => changeYear(1),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _NavChevronButton(
+                      tooltip: '前の年',
+                      icon: Icons.chevron_left,
+                      onTap: () => changeYear(-1),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${selectedMonth.year}年',
+                      style: serif(19, weight: FontWeight.w600),
+                    ),
+                    const SizedBox(width: 8),
+                    _NavChevronButton(
+                      tooltip: '次の年',
+                      icon: Icons.chevron_right,
+                      onTap: () => changeYear(1),
+                    ),
+                  ],
                 ),
-                decoration: BoxDecoration(
-                  color: C.forestSoft,
-                  borderRadius: BorderRadius.circular(999),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: HongoyomiPaperColors.of(context).forestSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '年間 $yearTotal 回読了',
+                        style: const TextStyle(
+                          color: C.forest,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (widget.onOpenYearlySummary != null) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: widget.onOpenYearlySummary,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: C.forest,
+                          side: const BorderSide(color: C.forest),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        icon: const Icon(Icons.image_outlined, size: 15),
+                        label: const Text(
+                          'まとめカード',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                child: Text(
-                  '年間 $yearTotal 回読了',
-                  style: const TextStyle(
-                    color: C.forest,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         GridView.builder(

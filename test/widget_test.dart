@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:reading_log_app/data/reading_repository.dart';
 import 'package:reading_log_app/main.dart';
 import 'package:reading_log_app/models/book_record.dart';
 import 'package:reading_log_app/screens/add_book_sheet.dart';
 import 'package:reading_log_app/screens/book_detail_sheet.dart';
+import 'package:reading_log_app/screens/plus_sheet.dart';
+import 'package:reading_log_app/screens/widget_guide_sheet.dart';
+import 'package:reading_log_app/screens/yearly_summary_sheet.dart';
+import 'package:reading_log_app/services/plus_controller.dart';
 
 void _usePhoneViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(390, 844);
@@ -301,7 +306,73 @@ void main() {
     );
     await tester.tap(find.text('本ごよみ'));
     await tester.pumpAndSettle();
-    expect(find.text('0.5.0'), findsOneWidget);
+    expect(find.text('0.6.0'), findsOneWidget);
+  });
+
+  testWidgets('plus sheet, yearly summary card gating, paper theme, and widget guide', (
+    tester,
+  ) async {
+    _usePhoneViewport(tester);
+    final repo = MemoryReadingRepository(demoBooks());
+    final plus = PlusController(repository: repo, enableStoreListener: false);
+    addTearDown(plus.dispose);
+
+    await tester.pumpWidget(
+      ReadingLogApp(repository: repo, plusController: plus),
+    );
+
+    // Calendar Year view -> Yearly Summary Card preview gated for free users.
+    await tester.tap(find.byIcon(Icons.calendar_month_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('年'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('まとめカード'));
+    await tester.pumpAndSettle();
+    expect(find.byType(YearlySummarySheet), findsOneWidget);
+    expect(find.text('まとめ画像を保存・共有（Plusで解放）'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('まとめ画像を保存・共有（Plusで解放）'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('まとめ画像を保存・共有（Plusで解放）'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlusSheet), findsOneWidget);
+
+    // Unlock Plus and verify button updates immediately.
+    await plus.setPlusForTesting(true);
+    await tester.pumpAndSettle();
+    expect(find.text('閉じる'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('まとめ画像を保存・共有（PNG）'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(YearlySummarySheet))).pop();
+    await tester.pumpAndSettle();
+
+    // Settings -> Paper Theme switching & Widget Guide sheet.
+    await tester.tap(find.byIcon(Icons.tune_outlined));
+    await tester.pumpAndSettle();
+
+    final settingsScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('紙の質感テーマ'),
+      200,
+      scrollable: settingsScrollable,
+    );
+    await tester.tap(find.text('紙の質感テーマ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成り文庫'));
+    await tester.pumpAndSettle();
+    expect(find.text('生成り文庫'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('ホーム画面ウィジェット'),
+      200,
+      scrollable: settingsScrollable,
+    );
+    await tester.tap(find.text('ホーム画面ウィジェット'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WidgetGuideSheet), findsOneWidget);
+    expect(find.text('小サイズ（2×2）プレビュー'), findsOneWidget);
+    expect(find.text('中サイズ（4×2）プレビュー'), findsOneWidget);
   });
 
   testWidgets('book status enum labels remain accessible', (tester) async {
