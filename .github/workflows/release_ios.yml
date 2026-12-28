@@ -142,6 +142,13 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" login.keychain
           security default-keychain -s "$KEYCHAIN"
           security find-identity -v -p codesigning "$KEYCHAIN"
+          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/1\)/ {print toupper($2); exit}')
+          if [ -z "$CERT_SHA1" ]; then
+            echo "::error::キーチェーンから配布証明書のSHA-1を取得できませんでした。"
+            exit 1
+          fi
+          echo "CERT_SHA1=$CERT_SHA1" >> "$GITHUB_ENV"
+          echo "Imported signing cert SHA-1: $CERT_SHA1"
 
       - name: プロビジョニングプロファイルを取得
         env:

@@ -10,6 +10,7 @@ Environment variables:
     WIDGET_MODE (auto | required | disabled, default: auto)
 """
 import base64
+import hashlib
 import json
 import os
 import plistlib
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 KEY_ID = os.environ["APPSTORE_API_KEY_ID"]
@@ -30,6 +32,7 @@ WIDGET_BUNDLE_ID = os.environ.get(
 )
 APP_GROUP_ID = os.environ.get("APP_GROUP_ID", "group.com.hikuzawa.hongoyomi")
 WIDGET_MODE = os.environ.get("WIDGET_MODE", "auto").strip().lower()
+CERT_SHA1 = os.environ.get("CERT_SHA1", "").strip().upper()
 
 
 def normalize_private_key(raw: str) -> str:
@@ -101,26 +104,53 @@ def token() -> str:
     return f"{signing_input}.{_b64url(_der_to_raw_es256(proc.stdout))}"
 
 
-def get(path: str) -> dict:
+class AscHttpError(RuntimeError):
+    def __init__(self, code: int, body: str) -> None:
+        super().__init__(f"App Store Connect API returned {code}: {body[:300]}")
+        self.code = code
+        self.body = body
+
+
+def request_json(method: str, path: str, body: dict | None = None) -> dict:
     last_err = None
+    data = json.dumps(body).encode("utf-8") if body is not None else None
     for attempt in range(1, 5):
+        headers = {"Authorization": f"Bearer {token()}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
         req = urllib.request.Request(
             f"https://api.appstoreconnect.apple.com{path}",
-            headers={"Authorization": f"Bearer {token()}"},
+            data=data,
+            headers=headers,
+            method=method,
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
-                return json.loads(res.read())
+                raw = res.read()
+                return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            sys.exit(
-                f"App Store Connect API returned {e.code}: "
-                f"{e.read().decode('utf-8', 'replace')[:300]}"
-            )
+            err_body = e.read().decode("utf-8", "replace")
+            raise AscHttpError(e.code, err_body) from e
         except Exception as e:
             last_err = e
-            print(f"Network retry {attempt}/4 for {path}: {e}", flush=True)
+            print(f"Network retry {attempt}/4 for {method} {path}: {e}", flush=True)
             time.sleep(attempt * 3)
     sys.exit(f"Failed to contact App Store Connect API after retries: {last_err}")
+
+
+def get(path: str) -> dict:
+    try:
+        return request_json("GET", path)
+    except AscHttpError as e:
+        sys.exit(str(e))
+
+
+def profile_cert_sha1s(parsed_plist: dict) -> set[str]:
+    result: set[str] = set()
+    for cert_der in parsed_plist.get("DeveloperCertificates") or []:
+        if isinstance(cert_der, (bytes, bytearray)):
+            result.add(hashlib.sha1(cert_der).hexdigest().upper())
+    return result
 
 
 def parse_profile_plist(profile_bytes: bytes) -> dict:
@@ -138,6 +168,7 @@ def find_profile(
     bundle_map: dict[str, str],
     bundle_id: str,
     name_hint: str,
+    cert_sha1: str = "",
 ) -> dict | None:
     candidates = []
     for p in profiles:
@@ -147,14 +178,104 @@ def find_profile(
         if attrs.get("profileState") != "ACTIVE":
             continue
         rel = (p.get("relationships", {}).get("bundleId", {}).get("data") or {})
-        if bundle_map.get(rel.get("id")) == bundle_id:
-            candidates.append(p)
+        if bundle_map.get(rel.get("id")) != bundle_id:
+            continue
+        if cert_sha1:
+            content = base64.b64decode(attrs["profileContent"])
+            sha1s = profile_cert_sha1s(parse_profile_plist(content))
+            if cert_sha1 not in sha1s:
+                print(
+                    f"Skipping stale profile [{bundle_id}]: {attrs.get('name')} "
+                    f"(certs={sorted(sha1s)}, expected={cert_sha1})"
+                )
+                continue
+        candidates.append(p)
     if not candidates:
         return None
     return next(
         (p for p in candidates if p["attributes"]["name"] == name_hint),
         candidates[0],
     )
+
+
+def create_profile_for_cert(
+    bundle_id: str, cert_sha1: str, base_name: str
+) -> dict:
+    encoded_id = urllib.parse.quote(bundle_id, safe="")
+    bundle_resp = get(f"/v1/bundleIds?filter[identifier]={encoded_id}&limit=20")
+    bundle_item = next(
+        (
+            item
+            for item in bundle_resp.get("data", [])
+            if item.get("attributes", {}).get("identifier") == bundle_id
+        ),
+        None,
+    )
+    if bundle_item is None:
+        sys.exit(f"App Store Connect 上に Bundle ID `{bundle_id}` が見つかりません。")
+
+    certs_resp = get("/v1/certificates?limit=200")
+    cert_item = None
+    for item in certs_resp.get("data", []):
+        content_b64 = item.get("attributes", {}).get("certificateContent") or ""
+        if not content_b64:
+            continue
+        sha1 = hashlib.sha1(base64.b64decode(content_b64)).hexdigest().upper()
+        if sha1 == cert_sha1:
+            cert_item = item
+            break
+    if cert_item is None:
+        sys.exit(
+            f"App Store Connect 上に SHA-1 `{cert_sha1}` と一致する配布証明書が見つかりません。"
+        )
+
+    candidates = [
+        f"{base_name} {cert_sha1[:6]}",
+        f"{base_name} {cert_sha1[:6]}-{int(time.time()) % 10000}",
+    ]
+    for idx, profile_name in enumerate(candidates):
+        payload = {
+            "data": {
+                "type": "profiles",
+                "attributes": {
+                    "name": profile_name,
+                    "profileType": "IOS_APP_STORE",
+                },
+                "relationships": {
+                    "bundleId": {
+                        "data": {"type": "bundleIds", "id": bundle_item["id"]}
+                    },
+                    "certificates": {
+                        "data": [{"type": "certificates", "id": cert_item["id"]}]
+                    },
+                },
+            }
+        }
+        try:
+            resp = request_json("POST", "/v1/profiles", payload)
+            print(
+                f"Created profile [{bundle_id}]: {profile_name} "
+                f"(cert={cert_sha1[:10]}...)"
+            )
+            return resp["data"]
+        except AscHttpError as e:
+            if e.code == 409 and idx == 0:
+                print(
+                    f"Profile name `{profile_name}` already exists; retrying with unique suffix."
+                )
+                continue
+            if e.code == 403:
+                sys.exit(
+                    f"APIキーにプロファイル作成権限がありません (HTTP 403)。"
+                    f"Apple Developer Portal で `{bundle_id}` の App Store プロファイルを "
+                    f"証明書 `{cert_sha1}` で再発行してください。\n{e.body[:300]}"
+                )
+            sys.exit(
+                f"`{bundle_id}` のプロファイル自動作成に失敗しました (HTTP {e.code})。\n"
+                f"Apple Developer Portal で証明書 `{cert_sha1}` を選んで再発行してください。\n"
+                f"{e.body[:300]}"
+            )
+    sys.exit(f"`{bundle_id}` のプロファイル自動作成に失敗しました。")
 
 
 def install_profile(target: dict, bundle_id: str) -> tuple[str, str, str, list[str]]:
@@ -208,8 +329,15 @@ def main() -> None:
     }
 
     main_target = find_profile(
-        profiles, bundle_map, BUNDLE_ID, "Hongoyomi App Store"
+        profiles, bundle_map, BUNDLE_ID, "Hongoyomi App Store", CERT_SHA1
     )
+    if main_target is None and CERT_SHA1:
+        print(
+            f"No ACTIVE profile for [{BUNDLE_ID}] matches cert {CERT_SHA1}; creating one via ASC API."
+        )
+        main_target = create_profile_for_cert(
+            BUNDLE_ID, CERT_SHA1, "Hongoyomi App Store CI"
+        )
     if main_target is None:
         sys.exit(
             f"{BUNDLE_ID} 向けの ACTIVE な IOS_APP_STORE プロファイルが見つかりません。"
@@ -227,8 +355,20 @@ def main() -> None:
 
     if WIDGET_MODE != "disabled":
         widget_target = find_profile(
-            profiles, bundle_map, WIDGET_BUNDLE_ID, "Hongoyomi Widget App Store"
+            profiles,
+            bundle_map,
+            WIDGET_BUNDLE_ID,
+            "Hongoyomi Widget App Store",
+            CERT_SHA1,
         )
+        if widget_target is None and CERT_SHA1 and APP_GROUP_ID in main_groups:
+            any_widget = find_profile(
+                profiles, bundle_map, WIDGET_BUNDLE_ID, "Hongoyomi Widget App Store"
+            )
+            if any_widget is not None:
+                widget_target = create_profile_for_cert(
+                    WIDGET_BUNDLE_ID, CERT_SHA1, "Hongoyomi Widget App Store CI"
+                )
         if widget_target is None:
             reasons.append(
                 f"`{WIDGET_BUNDLE_ID}` の ACTIVE な App Store プロファイルが見つかりません。"
