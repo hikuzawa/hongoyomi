@@ -13,12 +13,13 @@ import base64
 import json
 import os
 import plistlib
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
-
-import jwt
 
 KEY_ID = os.environ["APPSTORE_API_KEY_ID"]
 ISSUER_ID = os.environ["APPSTORE_ISSUER_ID"]
@@ -44,19 +45,60 @@ def normalize_private_key(raw: str) -> str:
 PRIVATE_KEY = normalize_private_key(RAW_PRIVATE_KEY)
 
 
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _der_to_raw_es256(der: bytes) -> bytes:
+    if len(der) < 8 or der[0] != 0x30:
+        raise ValueError("Invalid DER ECDSA signature header")
+    idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+    if der[idx] != 0x02:
+        raise ValueError("Invalid DER integer tag for r")
+    r_len = der[idx + 1]
+    r_bytes = der[idx + 2 : idx + 2 + r_len]
+    idx += 2 + r_len
+    if der[idx] != 0x02:
+        raise ValueError("Invalid DER integer tag for s")
+    s_len = der[idx + 1]
+    s_bytes = der[idx + 2 : idx + 2 + s_len]
+    return int.from_bytes(r_bytes, "big").to_bytes(32, "big") + int.from_bytes(
+        s_bytes, "big"
+    ).to_bytes(32, "big")
+
+
 def token() -> str:
     now = int(time.time())
-    return jwt.encode(
-        {
-            "iss": ISSUER_ID,
-            "iat": now,
-            "exp": now + 1200,
-            "aud": "appstoreconnect-v1",
-        },
-        PRIVATE_KEY,
-        algorithm="ES256",
-        headers={"kid": KEY_ID, "typ": "JWT"},
+    header = {"alg": "ES256", "kid": KEY_ID, "typ": "JWT"}
+    payload = {
+        "iss": ISSUER_ID,
+        "iat": now,
+        "exp": now + 1200,
+        "aud": "appstoreconnect-v1",
+    }
+    header_b64 = _b64url(
+        json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8")
     )
+    payload_b64 = _b64url(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    )
+    signing_input = f"{header_b64}.{payload_b64}"
+    openssl_bin = shutil.which("openssl") or "/usr/bin/openssl"
+    fd, key_path = tempfile.mkstemp(suffix=".p8")
+    try:
+        os.chmod(key_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(PRIVATE_KEY)
+        proc = subprocess.run(
+            [openssl_bin, "dgst", "-sha256", "-sign", key_path],
+            input=signing_input.encode("ascii"),
+            capture_output=True,
+            check=True,
+        )
+    finally:
+        if os.path.exists(key_path):
+            os.unlink(key_path)
+    return f"{signing_input}.{_b64url(_der_to_raw_es256(proc.stdout))}"
 
 
 def get(path: str) -> dict:
@@ -149,6 +191,11 @@ def append_summary(text: str) -> None:
 
 
 def main() -> None:
+    if "--check-auth" in sys.argv[1:]:
+        get("/v1/apps?limit=1")
+        print("App Store Connect auth OK")
+        return
+
     if WIDGET_MODE not in {"auto", "required", "disabled"}:
         sys.exit(f"Invalid WIDGET_MODE: {WIDGET_MODE}")
 
