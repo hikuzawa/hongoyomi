@@ -304,6 +304,8 @@ void main() {
       200,
       scrollable: settingsScrollable,
     );
+    await tester.ensureVisible(find.text('本ごよみ'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('本ごよみ'));
     await tester.pumpAndSettle();
     expect(find.text('0.6.0'), findsOneWidget);
@@ -357,6 +359,8 @@ void main() {
       200,
       scrollable: settingsScrollable,
     );
+    await tester.ensureVisible(find.text('紙の質感テーマ'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('紙の質感テーマ'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('生成り文庫'));
@@ -368,6 +372,8 @@ void main() {
       200,
       scrollable: settingsScrollable,
     );
+    await tester.ensureVisible(find.text('ホーム画面ウィジェット'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ホーム画面ウィジェット'));
     await tester.pumpAndSettle();
     expect(find.byType(WidgetGuideSheet), findsOneWidget);

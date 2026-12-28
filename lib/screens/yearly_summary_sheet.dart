@@ -324,16 +324,20 @@ class _SummaryShareCard extends StatelessWidget {
             children: [
               CustomPaint(size: const Size(16, 20), painter: BookmarkPainter()),
               const SizedBox(width: 8),
-              const Text(
-                'HONGOYOMI READING LOG',
-                style: TextStyle(
-                  color: C.clay,
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.8,
+              const Expanded(
+                child: Text(
+                  'HONGOYOMI READING LOG',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: C.clay,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.3,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 '${stats.year}',
                 style: serif(15, color: C.forest, weight: FontWeight.w700),
@@ -349,11 +353,13 @@ class _SummaryShareCard extends StatelessWidget {
                 style: serif(46, color: C.forest, height: 1),
               ),
               const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  '回、本を読み終えました。',
-                  style: serif(16, color: C.ink),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '回、本を読み終えました。',
+                    style: serif(15.5, color: C.ink),
+                  ),
                 ),
               ),
             ],
