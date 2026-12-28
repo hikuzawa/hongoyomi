@@ -343,14 +343,12 @@ class _AppShellState extends State<AppShell> {
     if (widget.onPickCsvContent != null) {
       return widget.onPickCsvContent!();
     }
-    final result = await FilePicker.platform.pickFiles(
+    final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['csv'],
-      withData: true,
     );
-    if (result == null || result.files.isEmpty) return null;
-    final bytes = result.files.single.bytes;
-    if (bytes == null) return null;
+    if (file == null) return null;
+    final bytes = await file.readAsBytes();
     return utf8.decode(bytes, allowMalformed: true);
   }
 
