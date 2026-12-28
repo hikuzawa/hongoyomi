@@ -345,7 +345,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final preferences = repository.loadPreferences();
     if (preferences['cover_backfill_v1'] == true) return;
     var changed = false;
-    for (final book in books) {
+    for (final book in List<BookRecord>.of(books)) {
       final isbn = normalizeIsbn(book.isbn);
       if (isbn == null || book.coverImageUrl?.isNotEmpty == true) continue;
       final matches = await catalog.search(isbn);
