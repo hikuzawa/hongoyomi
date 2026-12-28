@@ -13,9 +13,8 @@ import '../data/reading_repository.dart';
 class PlusController extends ChangeNotifier {
   PlusController({
     required ReadingRepository repository,
-    bool enableStoreListener = true,
+    this.enableStoreListener = true,
   }) : _repository = repository,
-       _enableStoreListener = enableStoreListener,
        _isPlus = repository.loadPreferences()[prefKey] == true;
 
   static const String productId = 'com.hikuzawa.hongoyomi.plus';
@@ -23,7 +22,7 @@ class PlusController extends ChangeNotifier {
   static const String prefKey = 'plus_unlocked';
 
   final ReadingRepository _repository;
-  final bool _enableStoreListener;
+  final bool enableStoreListener;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   bool _disposed = false;
 
@@ -44,7 +43,7 @@ class PlusController extends ChangeNotifier {
   }
 
   Future<void> init() async {
-    if (!_enableStoreListener || kIsWeb) return;
+    if (!enableStoreListener || kIsWeb) return;
     try {
       final iap = InAppPurchase.instance;
       _storeAvailable = await iap.isAvailable();
@@ -73,7 +72,7 @@ class PlusController extends ChangeNotifier {
 
   Future<void> buyPlus() async {
     if (_isPlus || _isBusy) return;
-    if (!_enableStoreListener || kIsWeb) {
+    if (!enableStoreListener || kIsWeb) {
       _statusMessage = 'ストアに接続できませんでした。実機またはTestFlightでお試しください。';
       _notify();
       return;
@@ -107,7 +106,7 @@ class PlusController extends ChangeNotifier {
 
   Future<void> restorePurchases() async {
     if (_isBusy) return;
-    if (!_enableStoreListener || kIsWeb) {
+    if (!enableStoreListener || kIsWeb) {
       _statusMessage = '復元機能は App Store 接続環境で利用できます。';
       _notify();
       return;
