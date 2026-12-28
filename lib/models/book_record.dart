@@ -21,6 +21,18 @@ class ReadingSession {
   DateTime? startedAt;
   DateTime? finishedAt;
 
+  /// Inclusive calendar-day count between [startedAt] and [finishedAt].
+  /// Returns `null` if either endpoint is missing.
+  int? get durationDays {
+    final start = startedAt;
+    final finish = finishedAt;
+    if (start == null || finish == null) return null;
+    final s = DateTime(start.year, start.month, start.day);
+    final f = DateTime(finish.year, finish.month, finish.day);
+    final diff = f.difference(s).inDays + 1;
+    return diff < 1 ? 1 : diff;
+  }
+
   Map<String, Object?> toJson() => {
     'id': id,
     'sequence_number': sequenceNumber,
@@ -51,6 +63,7 @@ class BookRecord {
     this.publisher,
     this.isbn,
     this.coverImageUrl,
+    this.note,
   }) : _status = status,
        currentStartedAt = status == ReadingStatus.reading ? startedAt : null,
        sessions =
@@ -76,6 +89,7 @@ class BookRecord {
   String? publisher;
   String? isbn;
   String? coverImageUrl;
+  String? note;
   ReadingStatus _status;
   DateTime? currentStartedAt;
   final List<ReadingSession> sessions;
@@ -88,6 +102,22 @@ class BookRecord {
   ];
   int get readCount => completedDates.length;
   DateTime? get latestCompletion => completedDates.lastOrNull;
+
+  /// Inclusive calendar-day count since [currentStartedAt] while reading.
+  int? readingDaysSinceStart([DateTime? now]) {
+    if (_status != ReadingStatus.reading || currentStartedAt == null) {
+      return null;
+    }
+    final ref = now ?? DateTime.now();
+    final start = DateTime(
+      currentStartedAt!.year,
+      currentStartedAt!.month,
+      currentStartedAt!.day,
+    );
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final diff = today.difference(start).inDays + 1;
+    return diff < 1 ? 1 : diff;
+  }
 
   void startReading(DateTime at) {
     _status = ReadingStatus.reading;
@@ -107,6 +137,17 @@ class BookRecord {
     _status = ReadingStatus.completed;
   }
 
+  /// Reverts the most recent completion session back to its prior reading state.
+  void undoLastFinish(ReadingStatus previousStatus, DateTime? previousStart) {
+    if (sessions.isNotEmpty) {
+      sessions.removeLast();
+    }
+    _status = previousStatus;
+    currentStartedAt = previousStatus == ReadingStatus.reading
+        ? previousStart
+        : null;
+  }
+
   void changeStatus(ReadingStatus status, DateTime at) {
     if (status == _status) return;
     switch (status) {
@@ -122,6 +163,17 @@ class BookRecord {
         finishReading(at);
         return;
     }
+  }
+
+  void addOrUpdateSession(ReadingSession session) {
+    final index = sessions.indexWhere((item) => item.id == session.id);
+    if (index >= 0) {
+      sessions[index] = session;
+    } else {
+      sessions.add(session);
+      sessions.sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+    }
+    refreshStatusFromSessions();
   }
 
   void refreshStatusFromSessions() {
@@ -147,6 +199,7 @@ class BookRecord {
       publisher: publisher,
       isbn: isbn,
       coverImageUrl: coverImageUrl,
+      note: note,
     );
     if (status == ReadingStatus.reading) copy.startReading(now);
     if (status == ReadingStatus.completed ||
@@ -162,6 +215,7 @@ class BookRecord {
         publisher: copy.publisher,
         isbn: copy.isbn,
         coverImageUrl: copy.coverImageUrl,
+        note: copy.note,
       );
     }
     return copy;
@@ -171,7 +225,7 @@ class BookRecord {
     'id': id,
     'title': title,
     'author': author,
-    'status': status.name,
+    'status': _status.name,
     'cover_color': coverColor.toARGB32(),
     'cover_accent': coverAccent.toARGB32(),
     'registered_at': registeredAt.toIso8601String(),
@@ -179,11 +233,12 @@ class BookRecord {
     'publisher': publisher,
     'isbn': isbn,
     'cover_image_url': coverImageUrl,
-    'sessions': sessions.map((session) => session.toJson()).toList(),
+    'note': note,
+    'sessions': [for (final session in sessions) session.toJson()],
   };
 
   factory BookRecord.fromJson(Map<Object?, Object?> json) {
-    final rawSessions = json['sessions'] as List<Object?>? ?? const [];
+    final rawSessions = json['sessions'] as List<dynamic>? ?? const [];
     return BookRecord(
       id: json['id']! as String,
       title: json['title']! as String,
@@ -196,6 +251,7 @@ class BookRecord {
       publisher: json['publisher'] as String?,
       isbn: json['isbn'] as String?,
       coverImageUrl: json['cover_image_url'] as String?,
+      note: json['note'] as String?,
       sessions: rawSessions
           .map(
             (session) => ReadingSession.fromJson(
