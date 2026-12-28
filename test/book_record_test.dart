@@ -23,10 +23,12 @@ void main() {
     expect(book.readCount, 2);
     expect(book.sessions, hasLength(2));
     expect(book.sessions.first.startedAt, DateTime(2026, 8, 2));
+    expect(book.sessions.first.durationDays, 2);
     expect(book.sessions.last.finishedAt, DateTime(2026, 8, 12));
+    expect(book.sessions.last.durationDays, 3);
   });
 
-  test('book and sessions survive JSON persistence', () {
+  test('book, note, and sessions survive JSON persistence', () {
     final original = BookRecord(
       id: 'book-2',
       title: '保存テスト',
@@ -38,6 +40,7 @@ void main() {
       startedAt: DateTime(2026, 8, 2, 9),
       isbn: '9780000000000',
       coverImageUrl: 'https://example.com/cover.jpg',
+      note: '静かな夜に読んだ。',
     );
 
     final restored = BookRecord.fromJson(original.toJson());
@@ -48,6 +51,23 @@ void main() {
     expect(restored.currentStartedAt, DateTime(2026, 8, 2, 9));
     expect(restored.isbn, '9780000000000');
     expect(restored.coverImageUrl, 'https://example.com/cover.jpg');
+    expect(restored.note, '静かな夜に読んだ。');
+  });
+
+  test('legacy JSON without note field still deserializes safely', () {
+    final legacy = {
+      'id': 'legacy-1',
+      'title': '旧データ',
+      'author': '著者',
+      'status': 'unread',
+      'cover_color': 0xFF294B40,
+      'cover_accent': 0xFFE7D9AE,
+      'registered_at': DateTime(2026, 1, 1).toIso8601String(),
+      'sessions': const <Object?>[],
+    };
+
+    final restored = BookRecord.fromJson(legacy);
+    expect(restored.note, isNull);
   });
 
   test('shelf copy applies the status selected while adding', () {
@@ -74,7 +94,7 @@ void main() {
     expect(completed.coverImageUrl, catalogBook.coverImageUrl);
   });
 
-  test('changing status records only actual completion actions', () {
+  test('changing status and undoing completion behave accurately', () {
     final book = BookRecord(
       id: 'book-status',
       title: 'ステータステスト',
@@ -88,10 +108,13 @@ void main() {
     book.changeStatus(ReadingStatus.unread, DateTime(2026, 8, 2));
     expect(book.readCount, 0);
     book.changeStatus(ReadingStatus.reading, DateTime(2026, 8, 3));
+    expect(book.readingDaysSinceStart(DateTime(2026, 8, 6)), 4);
     book.changeStatus(ReadingStatus.completed, DateTime(2026, 8, 4));
-
     expect(book.readCount, 1);
-    expect(book.sessions.single.startedAt, DateTime(2026, 8, 3));
-    expect(book.sessions.single.finishedAt, DateTime(2026, 8, 4));
+
+    book.undoLastFinish(ReadingStatus.reading, DateTime(2026, 8, 3));
+    expect(book.status, ReadingStatus.reading);
+    expect(book.readCount, 0);
+    expect(book.currentStartedAt, DateTime(2026, 8, 3));
   });
 }
