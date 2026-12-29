@@ -198,12 +198,10 @@ def find_profile(
     )
 
 
-def create_profile_for_cert(
-    bundle_id: str, cert_sha1: str, base_name: str
-) -> dict:
+def find_bundle_id_resource(bundle_id: str) -> dict | None:
     encoded_id = urllib.parse.quote(bundle_id, safe="")
     bundle_resp = get(f"/v1/bundleIds?filter[identifier]={encoded_id}&limit=20")
-    bundle_item = next(
+    return next(
         (
             item
             for item in bundle_resp.get("data", [])
@@ -211,6 +209,12 @@ def create_profile_for_cert(
         ),
         None,
     )
+
+
+def create_profile_for_cert(
+    bundle_id: str, cert_sha1: str, base_name: str
+) -> dict:
+    bundle_item = find_bundle_id_resource(bundle_id)
     if bundle_item is None:
         sys.exit(f"App Store Connect 上に Bundle ID `{bundle_id}` が見つかりません。")
 
@@ -259,9 +263,9 @@ def create_profile_for_cert(
             )
             return resp["data"]
         except AscHttpError as e:
-            if e.code == 409 and idx == 0:
+            if e.code in (409, 422) and idx == 0:
                 print(
-                    f"Profile name `{profile_name}` already exists; retrying with unique suffix."
+                    f"Profile name `{profile_name}` conflict (HTTP {e.code}); retrying with unique suffix."
                 )
                 continue
             if e.code == 403:
@@ -362,10 +366,10 @@ def main() -> None:
             CERT_SHA1,
         )
         if widget_target is None and CERT_SHA1 and APP_GROUP_ID in main_groups:
-            any_widget = find_profile(
-                profiles, bundle_map, WIDGET_BUNDLE_ID, "Hongoyomi Widget App Store"
-            )
-            if any_widget is not None:
+            if find_bundle_id_resource(WIDGET_BUNDLE_ID) is not None:
+                print(
+                    f"No ACTIVE profile for [{WIDGET_BUNDLE_ID}] matches cert {CERT_SHA1}; creating one via ASC API."
+                )
                 widget_target = create_profile_for_cert(
                     WIDGET_BUNDLE_ID, CERT_SHA1, "Hongoyomi Widget App Store CI"
                 )
