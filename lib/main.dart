@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -28,8 +29,31 @@ import 'widgets/library_widgets.dart';
 
 export 'theme/app_theme.dart' show AppPaperTheme, C, ReadingStatusX, serif;
 
+const bool _kScreenshotMode = bool.fromEnvironment('SCREENSHOT_MODE');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (_kScreenshotMode) {
+    final screen = Uri.base.queryParameters['screen'] ?? 'home';
+    final initialTab = switch (screen) {
+      'bookshelf' || 'detail' => 1,
+      'calendar' => 2,
+      'settings' || 'plus' => 3,
+      _ => 0,
+    };
+    runApp(
+      ReadingLogApp(
+        repository: MemoryReadingRepository(screenshotDemoBooks()),
+        catalog: MemoryBookCatalog(demoSearchCatalog()),
+        honNoUraCatalog: DefaultHonNoUraCatalog(),
+        enableStoreListener: false,
+        initialTab: initialTab,
+        openFirstBookOnStart: screen == 'detail',
+        openPlusOnStart: screen == 'plus',
+      ),
+    );
+    return;
+  }
   final repository = await HiveReadingRepository.open();
   runApp(
     ReadingLogApp(
@@ -49,6 +73,9 @@ class ReadingLogApp extends StatefulWidget {
     this.honNoUraCatalog,
     this.plusController,
     this.enableStoreListener = false,
+    this.initialTab = 0,
+    this.openFirstBookOnStart = false,
+    this.openPlusOnStart = false,
     this.onOpenUrl,
     this.onPickCsvContent,
     this.onShareSummaryBytes,
@@ -60,6 +87,9 @@ class ReadingLogApp extends StatefulWidget {
   final HonNoUraCatalog? honNoUraCatalog;
   final PlusController? plusController;
   final bool enableStoreListener;
+  final int initialTab;
+  final bool openFirstBookOnStart;
+  final bool openPlusOnStart;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
   final Future<void> Function(Uint8List bytes, int year)? onShareSummaryBytes;
@@ -133,6 +163,9 @@ class _ReadingLogAppState extends State<ReadingLogApp> {
       plusController: _plusController,
       paperTheme: _paperTheme,
       onPaperThemeChanged: _setPaperTheme,
+      initialTab: widget.initialTab,
+      openFirstBookOnStart: widget.openFirstBookOnStart,
+      openPlusOnStart: widget.openPlusOnStart,
       onOpenUrl: widget.onOpenUrl,
       onPickCsvContent: widget.onPickCsvContent,
       onShareSummaryBytes: widget.onShareSummaryBytes,
@@ -318,6 +351,120 @@ List<BookRecord> demoSearchCatalog() => [
   ),
 ];
 
+List<BookRecord> screenshotDemoBooks([DateTime? now]) {
+  final ref = now ?? DateTime.now();
+  DateTime curDay(int d) =>
+      DateTime(ref.year, ref.month, math.max(1, math.min(d, ref.day)));
+  DateTime prevMonth(int offset, int d) {
+    final base = DateTime(ref.year, ref.month - offset, 1);
+    final lastDay = DateTime(base.year, base.month + 1, 0).day;
+    return DateTime(base.year, base.month, math.min(d, lastDay));
+  }
+
+  return [
+    BookRecord(
+      id: 'ss-1',
+      title: '夜は短し歩けよ乙女',
+      author: '森見 登美彦',
+      status: ReadingStatus.completed,
+      coverColor: const Color(0xFF203F38),
+      coverAccent: const Color(0xFFE4C878),
+      registeredAt: prevMonth(2, 10),
+      startedAt: curDay(1),
+      completedDates: [prevMonth(3, 14), curDay(3)],
+      publisher: 'KADOKAWA',
+      isbn: '9784043878024',
+    ),
+    BookRecord(
+      id: 'ss-2',
+      title: 'コンビニ人間',
+      author: '村田 沙耶香',
+      status: ReadingStatus.completed,
+      coverColor: const Color(0xFFE9E3D3),
+      coverAccent: const Color(0xFFC04D35),
+      registeredAt: prevMonth(4, 9),
+      startedAt: curDay(5),
+      completedDates: [prevMonth(4, 18), curDay(9)],
+      publisher: '文藝春秋',
+      isbn: '9784167911300',
+      note: '静かな違和感とユーモアが忘れられない一冊。再読で細部の言葉遣いに気づけました。',
+    ),
+    BookRecord(
+      id: 'ss-3',
+      title: '海辺のカフカ',
+      author: '村上 春樹',
+      status: ReadingStatus.reading,
+      coverColor: const Color(0xFF435C6D),
+      coverAccent: const Color(0xFFD9C69A),
+      registeredAt: prevMonth(1, 2),
+      startedAt: curDay(math.max(1, ref.day - 4)),
+      publisher: '新潮社',
+      isbn: '9784101001548',
+      note: '図書館の描写がとても心地よい。',
+    ),
+    BookRecord(
+      id: 'ss-4',
+      title: '暇と退屈の倫理学',
+      author: '國分 功一郎',
+      status: ReadingStatus.reading,
+      coverColor: const Color(0xFFC65C3D),
+      coverAccent: const Color(0xFFF0E5D1),
+      registeredAt: prevMonth(1, 14),
+      startedAt: curDay(math.max(1, ref.day - 2)),
+      publisher: '新潮社',
+      isbn: '9784101035413',
+    ),
+    BookRecord(
+      id: 'ss-5',
+      title: '百年の孤独',
+      author: 'G・ガルシア＝マルケス',
+      status: ReadingStatus.completed,
+      coverColor: const Color(0xFF8A432F),
+      coverAccent: const Color(0xFFE1B95B),
+      registeredAt: prevMonth(5, 11),
+      startedAt: prevMonth(1, 20),
+      completedDates: [prevMonth(5, 22), prevMonth(2, 19), curDay(14)],
+      publisher: '新潮社',
+      isbn: '9784102052129',
+    ),
+    BookRecord(
+      id: 'ss-6',
+      title: '方舟',
+      author: '夕木 春央',
+      status: ReadingStatus.completed,
+      coverColor: const Color(0xFF282A30),
+      coverAccent: const Color(0xFFE8E2D3),
+      registeredAt: prevMonth(2, 18),
+      startedAt: curDay(16),
+      completedDates: [prevMonth(1, 8), curDay(21)],
+      publisher: '講談社',
+      isbn: '9784065292686',
+    ),
+    BookRecord(
+      id: 'ss-7',
+      title: '木曜日にはココアを',
+      author: '青山 美智子',
+      status: ReadingStatus.unread,
+      coverColor: const Color(0xFFB9C6BC),
+      coverAccent: const Color(0xFF7B4C38),
+      registeredAt: prevMonth(1, 1),
+      publisher: '宝島社',
+      isbn: '9784800297129',
+    ),
+    BookRecord(
+      id: 'ss-8',
+      title: '成瀬は天下を取りにいく',
+      author: '宮島 未奈',
+      status: ReadingStatus.wantToRead,
+      coverColor: const Color(0xFFE2C667),
+      coverAccent: const Color(0xFF294A54),
+      registeredAt: prevMonth(1, 16),
+      publisher: '新潮社',
+      isbn: '9784103549512',
+    ),
+  ];
+}
+
 class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
@@ -327,6 +474,9 @@ class AppShell extends StatefulWidget {
     this.plusController,
     this.paperTheme = AppPaperTheme.washi,
     this.onPaperThemeChanged,
+    this.initialTab = 0,
+    this.openFirstBookOnStart = false,
+    this.openPlusOnStart = false,
     this.onOpenUrl,
     this.onPickCsvContent,
     this.onShareSummaryBytes,
@@ -339,6 +489,9 @@ class AppShell extends StatefulWidget {
   final PlusController? plusController;
   final AppPaperTheme paperTheme;
   final Future<void> Function(AppPaperTheme theme)? onPaperThemeChanged;
+  final int initialTab;
+  final bool openFirstBookOnStart;
+  final bool openPlusOnStart;
   final Future<void> Function(Uri uri)? onOpenUrl;
   final Future<String?> Function()? onPickCsvContent;
   final Future<void> Function(Uint8List bytes, int year)? onShareSummaryBytes;
@@ -366,6 +519,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    selected = widget.initialTab;
     repository = widget.repository ?? MemoryReadingRepository(demoBooks());
     catalog = widget.catalog ?? MemoryBookCatalog(demoSearchCatalog());
     honNoUraCatalog = widget.honNoUraCatalog ?? DefaultHonNoUraCatalog();
@@ -404,6 +558,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             WidgetsBinding.instance.platformDispatcher.defaultRouteName,
           );
       if (uri != null) _handleIncomingUri(uri);
+      if (widget.openFirstBookOnStart && books.isNotEmpty) {
+        final target = books.firstWhere(
+          (b) => b.readCount > 1 && b.note != null && b.note!.isNotEmpty,
+          orElse: () => books.first,
+        );
+        openBook(target);
+      } else if (widget.openPlusOnStart) {
+        openPlusSheet();
+      }
     });
   }
 

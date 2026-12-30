@@ -338,7 +338,7 @@ class _AddBookSheetState extends State<AddBookSheet> {
                 children: [
                   const Expanded(
                     child: Text(
-                      'openBD・Google Books から検索',
+                      'Apple Books・国会図書館・openBD から検索',
                       style: TextStyle(color: C.muted, fontSize: 10.5),
                     ),
                   ),
